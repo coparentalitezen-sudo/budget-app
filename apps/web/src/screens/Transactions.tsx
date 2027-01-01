@@ -465,7 +465,7 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
                     </button>
                   )}
                   {t.pointage !== 'pointed' && modificationId !== t.id && (
-                    <button className="lien" onClick={() => setModificationId(t.id)}>Modifier</button>
+                    <button className="lien lien-detail" onClick={() => setModificationId(t.id)}>Modifier</button>
                   )}
                   <button
                     className="lien lien-detail"
