@@ -1,15 +1,15 @@
 import { clampPositif, round, somme, type Cents } from './money.ts';
+import { comparerPeriodes, jourSemaine, type DateISO, type Periode } from './periode.ts';
 import {
-  comparerPeriodes,
-  decomposer,
-  jourDuMois,
-  joursRestantsMois,
-  joursRestantsSemaine,
-  jourSemaine,
-  periodeDe,
-  type DateISO,
-  type Periode,
-} from './periode.ts';
+  ajouterJours,
+  bornesCycle,
+  cycleDe,
+  dansBornes,
+  joursRestantsCycle,
+  joursRestantsSemaineCycle,
+  type BornesCycle,
+} from './cycle.ts';
+import { actifSansDate, nombreCharge, nombreRevenu } from './occurrences.ts';
 import { repartitionRevenus, type RepartitionRevenus } from './revenus.ts';
 import type {
   Categorie,
@@ -20,29 +20,33 @@ import type {
 } from './types.ts';
 
 /* ------------------------------------------------------------------ */
-/* Activité des éléments récurrents sur une période                    */
+/* Revenus et charges prévus                                           */
 /* ------------------------------------------------------------------ */
 
-function estActif(
-  element: { debut?: Periode; fin?: Periode },
-  p: Periode,
-): boolean {
-  if (element.debut && comparerPeriodes(p, element.debut) < 0) return false;
-  if (element.fin && comparerPeriodes(p, element.fin) > 0) return false;
-  return true;
-}
-
+/** Revenus attendus dans le cycle, à leurs dates réelles. */
 export function revenusPrevus(config: Configuration, p: Periode): Cents {
-  return somme(config.revenus.filter((r) => estActif(r, p)).map((r) => r.montant));
+  return somme(config.revenus.map((r) => r.montant * nombreRevenu(r, config, p)));
 }
 
+/**
+ * Charges fixes qui tombent RÉELLEMENT dans le cycle. Un prélèvement proche
+ * de la date de paie peut y tomber deux fois, ou pas du tout.
+ */
 export function chargesFixesPrevues(config: Configuration, p: Periode): Cents {
-  const { mois } = decomposer(p);
-  return somme(
-    config.charges
-      .filter((c) => estActif(c, p) && !(c.moisExclus ?? []).includes(mois))
-      .map((c) => c.montant),
-  );
+  return somme(config.charges.map((c) => c.montant * nombreCharge(c, config, p)));
+}
+
+/**
+ * Revenus et charges d'un mois TYPE, chaque élément compté une fois. Sert de
+ * base au fonds d'urgence, dont la cible ne doit pas varier au gré des
+ * prélèvements qui tombent juste avant ou juste après la paie.
+ */
+export function revenusMensuels(config: Configuration, p: Periode): Cents {
+  return somme(config.revenus.filter((r) => actifSansDate(r, p)).map((r) => r.montant));
+}
+
+export function chargesFixesMensuelles(config: Configuration, p: Periode): Cents {
+  return somme(config.charges.filter((c) => actifSansDate(c, p)).map((c) => c.montant));
 }
 
 export function dotationsProvisions(config: Configuration): Cents {
@@ -137,7 +141,7 @@ const natureDe = (categories: Categorie[], id: string | null) =>
   categories.find((c) => c.id === id)?.nature ?? null;
 
 /**
- * Agrège les transactions d'une période.
+ * Agrège les transactions d'un cycle, selon leur date réelle.
  * Les transactions `pending` sont incluses par défaut : mieux vaut afficher
  * un reste à dépenser pessimiste qu'un reste optimiste.
  */
@@ -148,8 +152,9 @@ export function calculerRealise(
   options: { inclurePending?: boolean } = {},
 ): Realise {
   const inclurePending = options.inclurePending ?? true;
+  const bornes = bornesCycle(p, config.reglageCycle);
   const lignes = transactions.filter(
-    (t) => periodeDe(t.date) === p && (inclurePending || t.statut === 'validated'),
+    (t) => dansBornes(t.date, bornes) && (inclurePending || t.statut === 'validated'),
   );
 
   const realise: Realise = {
@@ -214,7 +219,7 @@ export function calculerRealise(
 }
 
 /* ------------------------------------------------------------------ */
-/* Synthèse mensuelle                                                  */
+/* Synthèse du cycle                                                   */
 /* ------------------------------------------------------------------ */
 
 export interface LigneCategorie {
@@ -228,6 +233,8 @@ export interface LigneCategorie {
 
 export interface SyntheseMensuelle {
   periode: Periode;
+  /** Dates réelles couvertes, bornes incluses. */
+  bornes: BornesCycle;
   revenusPrevus: Cents;
   revenusRealises: Cents;
   chargesFixes: Cents;
@@ -271,6 +278,7 @@ export function synthetiserMois(
 
   return {
     periode: p,
+    bornes: bornesCycle(p, config.reglageCycle),
     revenusPrevus: revenusPrevus(config, p),
     revenusRealises: realise.revenus,
     chargesFixes: chargesFixesPrevues(config, p),
@@ -311,9 +319,10 @@ export function depensesVariablesParJour(
   transactions: Transaction[],
   p: Periode,
 ): JourDepenses[] {
+  const bornes = bornesCycle(p, config.reglageCycle);
   const parDate = new Map<DateISO, Transaction[]>();
   for (const t of transactions) {
-    if (periodeDe(t.date) !== p) continue;
+    if (!dansBornes(t.date, bornes)) continue;
     const liste = parDate.get(t.date) ?? [];
     liste.push(t);
     parDate.set(t.date, liste);
@@ -339,6 +348,7 @@ export function depensesVariablesParJour(
 /* ------------------------------------------------------------------ */
 
 export interface SyntheseHebdo {
+  /** Jours restants dans le CYCLE, aujourd’hui inclus. */
   joursRestantsMois: number;
   joursRestantsSemaine: number;
   allocationQuotidienne: Cents;
@@ -354,32 +364,37 @@ export function synthetiserSemaine(
   transactions: Transaction[],
   aujourdhui: DateISO,
 ): SyntheseHebdo {
-  const p = periodeDe(aujourdhui);
+  const p = cycleDe(aujourdhui, config.reglageCycle);
   const mois = synthetiserMois(config, transactions, p);
 
-  const jrMois = joursRestantsMois(aujourdhui);
-  const jrSemaine = joursRestantsSemaine(aujourdhui);
+  const jrCycle = joursRestantsCycle(aujourdhui, config.reglageCycle);
+  const jrSemaine = joursRestantsSemaineCycle(aujourdhui, config.reglageCycle);
 
   const reste = mois.resteADepenser;
-  const quotidien = jrMois > 0 ? round(reste / jrMois) : 0;
-  const disponibleSemaine = jrMois > 0 ? round((reste * jrSemaine) / jrMois) : 0;
+  const quotidien = jrCycle > 0 ? round(reste / jrCycle) : 0;
+  const disponibleSemaine = jrCycle > 0 ? round((reste * jrSemaine) / jrCycle) : 0;
 
-  // Dépenses variables depuis le lundi de la semaine en cours (borné au mois).
-  const debutSemaineJour = Math.max(1, jourDuMois(aujourdhui) - (jourSemaine(aujourdhui) - 1));
+  // Dépenses variables depuis le lundi de la semaine en cours, sans remonter
+  // avant la paie : une semaine à cheval sur deux cycles est coupée.
+  const lundi = ajouterJours(aujourdhui, 1 - jourSemaine(aujourdhui));
+  const dimanche = ajouterJours(lundi, 6);
+  const semaine = {
+    debut: lundi > mois.bornes.debut ? lundi : mois.bornes.debut,
+    fin: dimanche < mois.bornes.fin ? dimanche : mois.bornes.fin,
+  };
   const depensesSemaine = somme(
     transactions
       .filter((t) => {
-        if (periodeDe(t.date) !== p) return false;
+        if (!dansBornes(t.date, semaine)) return false;
         if (t.type !== 'depense' && t.type !== 'facture') return false;
         const nature = config.categories.find((c) => c.id === t.categorieId)?.nature;
-        if (nature && nature !== 'variable') return false;
-        return jourDuMois(t.date) >= debutSemaineJour;
+        return !nature || nature === 'variable';
       })
       .map((t) => t.montant),
   );
 
   return {
-    joursRestantsMois: jrMois,
+    joursRestantsMois: jrCycle,
     joursRestantsSemaine: jrSemaine,
     allocationQuotidienne: quotidien,
     disponibleCetteSemaine: disponibleSemaine,

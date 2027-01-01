@@ -4,7 +4,7 @@ import { situationVirement } from '@budget/core/src/tresorerie.ts';
 import { projeterSoldeTheorique } from '@budget/core/src/projection.ts';
 import { echeancesDejaPassees } from '@budget/core/src/recurrence.ts';
 import { genererAlertes } from '@budget/core/src/alertes.ts';
-import { periodeDe } from '@budget/core/src/periode.ts';
+import { cycleDe } from '@budget/core/src/cycle.ts';
 import { Anneau, type PartAnneau } from '../components/Anneau.tsx';
 import {
   AnneauRestant, BarreRepartition, Calendrier, FluxArgent, LigneEnveloppe, type NoeudFlux,
@@ -15,8 +15,9 @@ import {
   COULEUR_REVENUS, COULEUR_DEPENSES, COULEUR_EPARGNE,
 } from '../components/ui.tsx';
 import {
-  aujourdhuiISO, dateCourte, moisPilule, montant, montantSigne, pourcent,
+  dateCourte, jourMois, libelleBornes, moisPilule, montant, montantSigne, pourcent,
 } from '../lib/format.ts';
+import { useAujourdhui } from '../state/useAujourdhui.ts';
 import { useConfiguration, useTransactions } from '../state/useDonnees.ts';
 import { estARenseigner } from './Transactions.tsx';
 
@@ -40,8 +41,8 @@ export function Dashboard({
 } = {}) {
   const { config } = useConfiguration();
   const transactions = useTransactions();
-  const aujourdhui = aujourdhuiISO();
-  const periode = periodeDe(aujourdhui);
+  const aujourdhui = useAujourdhui();
+  const periode = cycleDe(aujourdhui, config.reglageCycle);
 
   const mois = synthetiserMois(config, transactions, periode);
   const semaine = synthetiserSemaine(config, transactions, aujourdhui);
@@ -54,7 +55,7 @@ export function Dashboard({
   const aRenseigner = transactions.filter(estARenseigner).length;
 
   // Solde théorique = solde du relevé + opérations non pointées +
-  // opérations récurrentes encore attendues d'ici la fin du mois : calcul
+  // opérations récurrentes encore attendues d'ici la fin du cycle : calcul
   // entièrement dans `projeterSoldeTheorique`, jamais recalculé ici — voir
   // packages/core/src/projection.ts. Le prochain relevé importé révèle de
   // lui-même l'écart via le rapprochement bancaire.
@@ -72,7 +73,7 @@ export function Dashboard({
     (soldeCompte?.doublonsProbables ?? []).flatMap((d) =>
       d.operation.id === id ? [d.jumelle] : d.jumelle.id === id ? [d.operation] : [],
     );
-  // Échéances déjà échues ce mois-ci (ex. la CAF, un salaire) : une échéance
+  // Échéances déjà échues dans ce cycle (ex. la CAF, un salaire) : une échéance
   // pointée et antérieure au relevé n'apparaît nulle part ailleurs dans le
   // détail — sans cette liste, elle donnerait l'impression trompeuse
   // d'avoir été oubliée alors qu'elle est déjà comptée dans le solde réel.
@@ -146,7 +147,7 @@ export function Dashboard({
   ];
   const totalFlux = groupesFlux.reduce((s, g) => s + g.montant, 0);
 
-  /* --- Anneau du reste à dépenser : la part de l'enveloppe du mois
+  /* --- Anneau du reste à dépenser : la part de l'enveloppe du cycle
    * consommée par chaque catégorie, dans sa couleur. Ce qui n'est rattaché à
    * aucune enveloppe (opération non classée...) reste visible en gris. --- */
   const segmentsRestant = mois.budgetVariable > 0
@@ -178,7 +179,7 @@ export function Dashboard({
   return (
     <div className="ecran">
       <div className="entete-ligne">
-        <span className="pilule-periode">📅 {moisPilule(periode)}</span>
+        <span className="pilule-periode">📅 {moisPilule(periode)} · {libelleBornes(mois.bornes)}</span>
       </div>
 
       {aRenseigner > 0 && (
@@ -238,7 +239,7 @@ export function Dashboard({
             )}
             {netRecurrentAVenir !== 0 && (
               <span className="solde-detail">
-                {montantSigne(netRecurrentAVenir)} de récurrentes attendues d’ici fin de mois
+                {montantSigne(netRecurrentAVenir)} de récurrentes attendues d’ici le {jourMois(mois.bornes.fin)}
               </span>
             )}
             <button className="lien solde-lien-detail" onClick={() => setDetailSoldeOuvert((v) => !v)}>
@@ -252,17 +253,17 @@ export function Dashboard({
         <Carte titre="Détail du solde théorique">
           <p className="note">
             Tout ce qui compte dans le calcul : les échéances récurrentes déjà
-            atteintes ce mois-ci, les opérations saisies mais pas encore retrouvées
+            atteintes dans ce cycle, les opérations saisies mais pas encore retrouvées
             sur un relevé, puis ce qui reste encore à venir.
           </p>
 
           {echeancesPassees.length > 0 && (
             <>
-              <p className="detail-solde-soustitre">Échéances de ce mois déjà atteintes</p>
+              <p className="detail-solde-soustitre">Échéances de ce cycle déjà atteintes</p>
               {echeancesPassees.map((e) => (
-                <div key={`${e.type}-${e.nom}`} className="transaction">
+                <div key={`${e.type}-${e.nom}-${e.date}`} className="transaction">
                   <div className="transaction-principal">
-                    <span className="transaction-libelle">{e.nom} · jour {e.jour}</span>
+                    <span className="transaction-libelle">{e.nom} · {jourMois(e.date)}</span>
                     <span className={`transaction-montant ton-${e.type === 'revenu' ? 'positif' : 'neutre'}`}>
                       {montantSigne(e.type === 'revenu' ? e.montant : -e.montant)}
                     </span>
@@ -270,7 +271,7 @@ export function Dashboard({
                   <div className={`transaction-meta${e.transaction ? '' : ' ton-negatif'}`}>
                     {e.transaction
                       ? `Déjà comptée dans le solde réel (${dateCourte(e.transaction.date)})`
-                      : 'Aucune opération trouvée ce mois-ci'}
+                      : 'Aucune opération trouvée dans ce cycle'}
                   </div>
                 </div>
               ))}
@@ -328,15 +329,15 @@ export function Dashboard({
             soldeCompte.provisionsAVenirDetail.length > 0 ||
             soldeCompte.epargneAVenir > 0) && (
             <>
-              <p className="detail-solde-soustitre">Récurrentes attendues d’ici fin de mois</p>
+              <p className="detail-solde-soustitre">Récurrentes attendues d’ici le {jourMois(mois.bornes.fin)}</p>
               {soldeCompte.revenusAVenirDetail.map((l) => (
-                <Ligne key={`r-${l.nom}`} libelle={l.nom} valeur={montantSigne(l.montant)} ton="positif" />
+                <Ligne key={`r-${l.nom}-${l.date}`} libelle={l.date ? `${l.nom} · ${jourMois(l.date)}` : l.nom} valeur={montantSigne(l.montant)} ton="positif" />
               ))}
               {soldeCompte.chargesAVenirDetail.map((l) => (
-                <Ligne key={`c-${l.nom}`} libelle={l.nom} valeur={montantSigne(-l.montant)} />
+                <Ligne key={`c-${l.nom}-${l.date}`} libelle={l.date ? `${l.nom} · ${jourMois(l.date)}` : l.nom} valeur={montantSigne(-l.montant)} />
               ))}
               {soldeCompte.provisionsAVenirDetail.map((l) => (
-                <Ligne key={`p-${l.nom}`} libelle={l.nom} valeur={montantSigne(-l.montant)} />
+                <Ligne key={`p-${l.nom}-${l.date}`} libelle={l.date ? `${l.nom} · ${jourMois(l.date)}` : l.nom} valeur={montantSigne(-l.montant)} />
               ))}
               {soldeCompte.epargneAVenir > 0 && (
                 <Ligne libelle="Épargne (versement prévu)" valeur={montantSigne(-soldeCompte.epargneAVenir)} />
@@ -352,7 +353,7 @@ export function Dashboard({
         </Carte>
       )}
 
-      {/* 2. Indicateurs du mois */}
+      {/* 2. Indicateurs du cycle */}
       <div className="kpi-grille">
         <div className="kpi">
           <IconeBadge emoji="💶" couleur={COULEUR_REVENUS} />
@@ -377,7 +378,7 @@ export function Dashboard({
       {/* 3. Enveloppes */}
       {enveloppes.length > 0 && (
         <Carte
-          titre="Enveloppes du mois"
+          titre="Enveloppes du cycle"
           action={<button className="lien" onClick={aller('budget')}>Gérer</button>}
         >
           {enveloppesVisibles.map((c) => (
@@ -401,7 +402,7 @@ export function Dashboard({
       {/* 4. Calendrier des dépenses */}
       <Carte titre="Calendrier des dépenses">
         <Calendrier
-          periode={periode}
+          bornes={mois.bornes}
           aujourdhui={aujourdhui}
           jours={joursDepenses}
           transactions={transactions}
@@ -414,7 +415,7 @@ export function Dashboard({
       {/* 5. Où part l'argent */}
       <Carte titre="Où part votre argent">
         <p className="anneau-entete-total">{montant(mois.revenusPrevus)}</p>
-        <p className="anneau-entete-sous">de revenus prévus ce mois-ci</p>
+        <p className="anneau-entete-sous">de revenus prévus dans ce cycle</p>
         <BarreRepartition
           parts={groupesFlux.map((g) => ({
             cle: g.cle,
@@ -436,7 +437,7 @@ export function Dashboard({
         {capacite < 0 && (
           <p className="note note-attention">
             Les postes prévus dépassent les revenus de {montant(-capacite)} : aucune épargne
-            n’est dégagée ce mois-ci.
+            n’est dégagée dans ce cycle.
           </p>
         )}
       </Carte>
@@ -475,7 +476,7 @@ export function Dashboard({
             </span>
           </div>
           <p className="note">
-            Capacité budgétaire ce mois-ci (ce que le budget pourrait dégager,
+            Capacité budgétaire de ce cycle (ce que le budget pourrait dégager,
             pas un montant déjà mis de côté) : {montant(epargne.capaciteEpargneBudgetaire)}.
           </p>
           {!epargne.atteignable && (

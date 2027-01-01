@@ -1,6 +1,8 @@
 import { obtenirSupabase } from '../lib/supabase.ts';
 import { ecrireMeta, lireMeta } from './dexie.ts';
-import { patcherCacheConfiguration } from './repository.ts';
+import { chargerConfiguration, patcherCacheConfiguration } from './repository.ts';
+import type { ReglageCycle } from '@budget/core/src/cycle.ts';
+import { aujourdhuiISO } from '../lib/format.ts';
 import type { RegleCategorisation } from '../import/regles.ts';
 import type { Categorie, ChargeRecurrente, LigneBudget, NatureCategorie, RevenuRecurrent } from '@budget/core/src/types.ts';
 
@@ -24,6 +26,25 @@ async function client() {
   const supabase = await obtenirSupabase();
   if (!supabase || !navigator.onLine) throw new HorsLigne();
   return supabase;
+}
+
+/* ------------------------------------------------------------------ */
+/* Cycle budgétaire                                                    */
+/* ------------------------------------------------------------------ */
+
+/** Change le découpage des cycles. Ne touche à aucune opération : seule leur répartition est recalculée. */
+export async function enregistrerReglageCycle(reglage: ReglageCycle): Promise<void> {
+  const supabase = await client();
+  const { data: session } = await supabase.auth.getSession();
+  const userId = session.session?.user.id;
+  if (!userId) throw new Error('Session absente.');
+
+  const { error } = await supabase.from('users').update({ budget_cycle: reglage }).eq('id', userId);
+  if (error) throw new Error(`Réglage non enregistré : ${error.message}`);
+
+  await patcherCacheConfiguration((c) => ({ ...c, reglageCycle: reglage }));
+  // Le cycle courant a pu changer, donc ses enveloppes aussi.
+  await chargerConfiguration(aujourdhuiISO());
 }
 
 /* ------------------------------------------------------------------ */
@@ -250,11 +271,12 @@ export async function enregistrerRevenuRecurrent(revenu: {
 
   // Sans ce correctif, le revenu modifié (ex. jour de versement renseigné)
   // ne serait à jour qu'après un rechargement complet de l'application.
-  const nouveau: RevenuRecurrent = { id, nom: revenu.nom, montant: revenu.montant, jour: revenu.jour };
+  const nouveau = { id, nom: revenu.nom, montant: revenu.montant, jour: revenu.jour } satisfies RevenuRecurrent;
   await patcherCacheConfiguration((c) => ({
     ...c,
     revenus: c.revenus.some((r) => r.id === id)
-      ? c.revenus.map((r) => (r.id === id ? nouveau : r))
+      ? // Fusion : le début et la fin ne sont pas modifiables ici, ils sont conservés.
+        c.revenus.map((r) => (r.id === id ? { ...r, ...nouveau } : r))
       : [...c.revenus, nouveau],
   }));
 }
@@ -285,13 +307,13 @@ export async function enregistrerChargeRecurrente(charge: {
   );
   if (error) throw new Error(error.message);
 
-  const nouvelle: ChargeRecurrente = {
+  const nouvelle = {
     id, nom: charge.nom, montant: charge.montant, jour: charge.jour, categorieId: charge.categorieId,
-  };
+  } satisfies ChargeRecurrente;
   await patcherCacheConfiguration((c) => ({
     ...c,
     charges: c.charges.some((ch) => ch.id === id)
-      ? c.charges.map((ch) => (ch.id === id ? nouvelle : ch))
+      ? c.charges.map((ch) => (ch.id === id ? { ...ch, ...nouvelle } : ch))
       : [...c.charges, nouvelle],
   }));
 }

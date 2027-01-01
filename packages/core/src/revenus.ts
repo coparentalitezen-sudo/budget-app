@@ -1,6 +1,8 @@
 import { somme, type Cents } from './money.ts';
 import { normaliser } from './texte.ts';
-import { comparerPeriodes, periodeDe, type Periode } from './periode.ts';
+import { bornesCycle, dansBornes } from './cycle.ts';
+import { nombreRevenu } from './occurrences.ts';
+import type { Periode } from './periode.ts';
 import type { Configuration, Transaction } from './types.ts';
 
 /**
@@ -38,26 +40,25 @@ export interface RepartitionRevenus {
   comporteNonIdentifie: boolean;
 }
 
-const actifSur = (element: { debut?: Periode; fin?: Periode }, p: Periode): boolean => {
-  if (element.debut && comparerPeriodes(p, element.debut) < 0) return false;
-  if (element.fin && comparerPeriodes(p, element.fin) > 0) return false;
-  return true;
-};
-
 export function repartitionRevenus(
   config: Configuration,
   transactions: Transaction[],
   p: Periode,
 ): RepartitionRevenus {
-  const sources = config.revenus.filter((r) => actifSur(r, p));
+  const bornes = bornesCycle(p, config.reglageCycle);
+  // Un même revenu peut tomber deux fois dans un cycle long : chaque
+  // occurrence compte dans le prévisionnel.
+  const sources = config.revenus
+    .map((r) => ({ ...r, attendu: r.montant * nombreRevenu(r, config, p) }))
+    .filter((r) => r.attendu > 0);
 
   const encaissements = transactions.filter(
-    (t) => periodeDe(t.date) === p && t.type === 'revenu',
+    (t) => dansBornes(t.date, bornes) && t.type === 'revenu',
   );
 
   /* --- Aucun encaissement enregistré : on montre le prévisionnel ------ */
   if (encaissements.length === 0) {
-    const total = somme(sources.map((r) => r.montant));
+    const total = somme(sources.map((r) => r.attendu));
     return {
       base: 'prevu',
       total,
@@ -67,8 +68,8 @@ export function repartitionRevenus(
           : sources.map((r) => ({
               sourceId: r.id,
               nom: r.nom,
-              montant: r.montant,
-              part: r.montant / total,
+              montant: r.attendu,
+              part: r.attendu / total,
             })),
       comporteNonIdentifie: false,
     };

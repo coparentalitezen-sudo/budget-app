@@ -75,12 +75,15 @@ describe('projeterSoldeTheorique : solde du relevé + non pointées + récurrent
   test('le détail nominatif liste exactement les lignes comptées, avec leur montant', () => {
     const c = config();
     const r = projeterSoldeTheorique(c, [], c.comptes[0], AUJOURDHUI);
-    assert.deepEqual(r.revenusAVenirDetail, [{ nom: 'Salaire', montant: eur(2000) }]);
+    assert.deepEqual(r.revenusAVenirDetail, [{ nom: 'Salaire', montant: eur(2000), date: '2026-08-25' }]);
     assert.deepEqual(
       r.chargesAVenirDetail.sort((a, b) => a.nom.localeCompare(b.nom)),
-      [{ nom: 'Assurance', montant: eur(50) }, { nom: 'Internet', montant: eur(40) }],
+      [
+        { nom: 'Assurance', montant: eur(50), date: null },
+        { nom: 'Internet', montant: eur(40), date: '2026-08-20' },
+      ],
     );
-    assert.deepEqual(r.provisionsAVenirDetail, [{ nom: 'Impôts', montant: eur(100) }]);
+    assert.deepEqual(r.provisionsAVenirDetail, [{ nom: 'Impôts', montant: eur(100), date: '2026-08-20' }]);
   });
 
   test('une opération non pointée diminue le socle avant application des récurrentes', () => {

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { Cents } from '@budget/core/src/money.ts';
 import type { JourDepenses } from '@budget/core/src/budget.ts';
-import { joursDansMois, jourSemaine } from '@budget/core/src/periode.ts';
+import { ajouterJours, joursDansCycle, type BornesCycle } from '@budget/core/src/cycle.ts';
+import { jourSemaine } from '@budget/core/src/periode.ts';
 import type { Transaction } from '@budget/core/src/types.ts';
 import type { StyleCategorie } from '../lib/categories.ts';
 import { jourMois, montant, montantArrondi } from '../lib/format.ts';
@@ -150,20 +151,20 @@ export function LigneEnveloppe({
 }
 
 /* ------------------------------------------------------------------ */
-/* Calendrier du mois                                                  */
+/* Calendrier du cycle                                                 */
 /* ------------------------------------------------------------------ */
 
 const JOURS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 
 export function Calendrier({
-  periode,
+  bornes,
   aujourdhui,
   jours,
   transactions,
   styleDe,
   nomDe,
 }: {
-  periode: string;
+  bornes: BornesCycle;
   aujourdhui: string;
   jours: JourDepenses[];
   transactions: Transaction[];
@@ -171,13 +172,13 @@ export function Calendrier({
   nomDe: (categorieId: string | null) => string;
 }) {
   const [selection, setSelection] = useState<string | null>(null);
-  const nbJours = joursDansMois(periode);
-  const premier = jourSemaine(`${periode}-01`);
+  const nbJours = joursDansCycle(bornes);
+  const premier = jourSemaine(bornes.debut);
   const parDate = new Map(jours.map((j) => [j.date, j]));
 
   const cases: (string | null)[] = [
     ...Array.from({ length: premier - 1 }, () => null),
-    ...Array.from({ length: nbJours }, (_, i) => `${periode}-${String(i + 1).padStart(2, '0')}`),
+    ...Array.from({ length: nbJours }, (_, i) => ajouterJours(bornes.debut, i)),
   ];
 
   const operationsDuJour = selection
@@ -318,7 +319,7 @@ export function FluxArgent({ groupes }: { groupes: NoeudFlux[] }) {
   const hauteur = Math.max(yDetail, yGauche) + 2;
 
   return (
-    <svg className="flux" viewBox={`0 0 ${LARGEUR} ${hauteur}`} role="img" aria-label="Répartition des revenus du mois">
+    <svg className="flux" viewBox={`0 0 ${LARGEUR} ${hauteur}`} role="img" aria-label="Répartition des revenus du cycle">
       {blocs.map((b) => (
         <g key={b.cle}>
           <path d={bande(NOEUD, b.yEntree, X_GROUPES, b.y, b.h)} style={{ fill: b.couleur }} className="flux-lien" />

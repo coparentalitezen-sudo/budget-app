@@ -1,5 +1,7 @@
 import { clampPositif, somme, type Cents } from './money.ts';
-import { jourDuMois, periodeDe, type DateISO } from './periode.ts';
+import { cycleDe, dansBornes } from './cycle.ts';
+import { recurrentsAVenir } from './projection.ts';
+import type { DateISO } from './periode.ts';
 import type { Configuration, Transaction } from './types.ts';
 import { situationEpargne, synthetiserMois } from './budget.ts';
 
@@ -38,37 +40,25 @@ export function situationVirement(
   transactions: Transaction[],
   aujourdhui: DateISO,
 ): SituationVirement {
-  const p = periodeDe(aujourdhui);
-  const jour = jourDuMois(aujourdhui);
+  const p = cycleDe(aujourdhui, config.reglageCycle);
   const budget = situationEpargne(config, p);
   const mois = synthetiserMois(config, transactions, p);
 
   const compteCourant = config.comptes.find((c) => c.type === 'courant');
   const solde = compteCourant?.solde ?? null;
 
-  const actif = (e: { debut?: string; fin?: string }) =>
-    (!e.debut || p >= e.debut) && (!e.fin || p <= e.fin);
-
   // Seuls les revenus dont la date est CONFIRMÉE sont comptés comme à venir.
-  const revenusDatesAVenir = somme(
-    config.revenus
-      .filter((r) => actif(r) && r.jour !== null && r.jour > jour)
-      .map((r) => r.montant),
-  );
   // Une charge sans jour confirmé est supposée encore à décaisser.
-  const chargesAVenir = somme(
-    config.charges.filter((c) => actif(c) && (c.jour === null || c.jour > jour)).map((c) => c.montant),
-  );
-  const provisionsAVenir = somme(
-    config.provisions
-      .filter((pr) => pr.jourDotation === null || pr.jourDotation > jour)
-      .map((pr) => pr.dotationMensuelle),
-  );
+  // Même source que la projection : les deux ne peuvent pas diverger.
+  const aVenir = recurrentsAVenir(config, aujourdhui);
+  const revenusDatesAVenir = somme(aVenir.revenus.map((l) => l.montant));
+  const chargesAVenir = somme(aVenir.charges.map((l) => l.montant));
+  const provisionsAVenir = somme(aVenir.provisions.map((l) => l.montant));
   const pending = somme(
     transactions
       .filter(
         (t) =>
-          periodeDe(t.date) === p &&
+          dansBornes(t.date, mois.bornes) &&
           t.statut === 'pending' &&
           (t.type === 'depense' || t.type === 'facture'),
       )

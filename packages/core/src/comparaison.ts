@@ -1,9 +1,10 @@
 import type { Cents } from './money.ts';
-import { periodeDe, type Periode } from './periode.ts';
+import { bornesCycle, dansBornes } from './cycle.ts';
+import type { Periode } from './periode.ts';
 import type { Configuration, Transaction } from './types.ts';
 
 /**
- * Comparaison mois par mois, par catégorie.
+ * Comparaison cycle par cycle, par catégorie.
  *
  * Contrairement à `synthetiserMois` (budget PRÉVU vs consommé, limité aux
  * enveloppes variables), ceci ne regarde QUE ce qui a été RÉELLEMENT
@@ -43,8 +44,9 @@ export function categoriesDuMois(
   const ajouter = (m: Map<string | null, Cents>, id: string | null, montant: Cents) =>
     m.set(id, (m.get(id) ?? 0) + montant);
 
+  const bornes = bornesCycle(p, config.reglageCycle);
   for (const t of transactions) {
-    if (periodeDe(t.date) !== p) continue;
+    if (!dansBornes(t.date, bornes)) continue;
     switch (t.type) {
       case 'revenu':
         ajouter(revenus, t.categorieId, t.montant);

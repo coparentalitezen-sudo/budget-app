@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { periodeDe } from '@budget/core/src/periode.ts';
+import { bornesCycle, cycleDe, dansBornes } from '@budget/core/src/cycle.ts';
 import type { SourceTransaction, StatutTransaction, Transaction, TypeTransaction } from '@budget/core/src/types.ts';
 import { empreinte } from '../db/doublons.ts';
 import { chargerRegles } from '../db/configuration.ts';
@@ -7,8 +7,9 @@ import { enregistrerTransaction, supprimerTransaction } from '../db/dexie.ts';
 import { categoriserLot } from '../import/regles.ts';
 import { Carte, Etiquette, Vide } from '../components/ui.tsx';
 import { OperationARenseigner } from '../components/ARenseigner.tsx';
-import { dateCourte, montant } from '../lib/format.ts';
+import { dateCourte, libelleBornes, moisLong, montant } from '../lib/format.ts';
 import { styleCategorie } from '../lib/categories.ts';
+import { useAujourdhui } from '../state/useAujourdhui.ts';
 import { useConfiguration, useTransactions } from '../state/useDonnees.ts';
 
 const TYPES: (TypeTransaction | 'tous')[] = [
@@ -38,6 +39,8 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
   const [statut, setStatut] = useState<StatutTransaction | 'tous'>('tous');
   const [categorieId, setCategorieId] = useState<string>('toutes');
   const [source, setSource] = useState<SourceTransaction | 'toutes'>('toutes');
+  const cycleCourant = cycleDe(useAujourdhui(), config.reglageCycle);
+  const [cycle, setCycle] = useState<string>('tous');
   const [pointage, setPointage] = useState<'toutes' | 'pointed' | 'unpointed'>('toutes');
   const [enCoursRecat, setEnCoursRecat] = useState(false);
   const [resultatRecat, setResultatRecat] = useState<string | null>(null);
@@ -159,9 +162,17 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
     return compte;
   }, [transactions]);
 
+  // Cycles contenant au moins une opération, plus celui en cours.
+  const cycles = useMemo(
+    () => [...new Set([cycleCourant, ...transactions.map((t) => cycleDe(t.date, config.reglageCycle))])].sort().reverse(),
+    [transactions, config.reglageCycle, cycleCourant],
+  );
+
   const filtrees = useMemo(() => {
+    const bornes = cycle === 'tous' ? null : bornesCycle(cycle, config.reglageCycle);
     const terme = recherche.trim().toLowerCase();
     return transactions
+      .filter((t) => bornes === null || dansBornes(t.date, bornes))
       .filter((t) => (type === 'tous' ? true : t.type === type))
       .filter((t) => (statut === 'tous' ? true : t.statut === statut))
       .filter((t) => (categorieId === 'toutes' ? true : t.categorieId === categorieId))
@@ -175,7 +186,7 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
               .some((v) => v!.toLowerCase().includes(terme)),
       )
       .sort((a, b) => (a.date < b.date ? 1 : -1));
-  }, [transactions, recherche, type, statut, categorieId, source, pointage]);
+  }, [transactions, recherche, type, statut, categorieId, source, pointage, cycle, config.reglageCycle]);
 
   const parJour = useMemo(() => {
     const groupes = new Map<string, typeof filtrees>();
@@ -284,6 +295,14 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
       />
 
       <div className="filtres">
+        <select aria-label="Cycle budgétaire" value={cycle} onChange={(e) => setCycle(e.target.value)}>
+          <option value="tous">Tous les cycles</option>
+          {cycles.map((c) => (
+            <option key={c} value={c}>
+              {moisLong(c)} ({libelleBornes(bornesCycle(c, config.reglageCycle))})
+            </option>
+          ))}
+        </select>
         <select value={type} onChange={(e) => setType(e.target.value as typeof type)}>
           {TYPES.map((t) => (
             <option key={t} value={t}>{t === 'tous' ? 'Tous les types' : t}</option>
@@ -431,7 +450,9 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
         Un doublon possible est signalé, jamais supprimé : deux dépenses identiques
         le même jour sont parfois bien réelles.
       </p>
-      <p className="note">Période courante : {periodeDe(new Date().toISOString().slice(0, 10))}</p>
+      <p className="note">
+        Cycle en cours : {moisLong(cycleCourant)}, {libelleBornes(bornesCycle(cycleCourant, config.reglageCycle))}.
+      </p>
     </div>
   );
 }

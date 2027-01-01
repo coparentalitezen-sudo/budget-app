@@ -1,7 +1,10 @@
 import { obtenirSupabase } from '../lib/supabase.ts';
 import { db, ecrireMeta, enregistrerTransaction, lireMeta } from './dexie.ts';
 import { foyer2026 } from '@budget/core/src/fixtures/foyer2026.ts';
+import { bornesCycle, cycleDe, lireReglageCycle } from '@budget/core/src/cycle.ts';
+import { ajouterMois } from '@budget/core/src/periode.ts';
 import { operationsRecurrentesAGenerer } from '@budget/core/src/recurrence.ts';
+import { aujourdhuiISO } from '../lib/format.ts';
 import type {
   Categorie, ChargeRecurrente, Compte, Configuration, Credit,
   EcheanceExceptionnelle, LigneBudget, ObjectifEpargne, Provision, RevenuRecurrent,
@@ -65,6 +68,9 @@ function versConfiguration(d: {
     nom: r.name as string,
     montant: requis(r.amount_cents),
     jour: r.day_of_month === null ? null : Number(r.day_of_month),
+    // Sans ces bornes, des salaires successifs seraient tous additionnés.
+    debut: r.starts_on ? (r.starts_on as string).slice(0, 7) : undefined,
+    fin: r.ends_on ? (r.ends_on as string).slice(0, 7) : undefined,
   }));
 
   const charges: ChargeRecurrente[] = d.charges.map((c) => ({
@@ -155,6 +161,7 @@ function versConfiguration(d: {
     credits,
     budgetVariable,
     reglageFondUrgence,
+    reglageCycle: lireReglageCycle(d.profil.budget_cycle),
     reglageTresorerie: { seuilSecurite: requis(d.profil.safety_buffer_cents) },
     reglageEpargne: {
       objectif: requis(d.profil.savings_target_cents),
@@ -166,22 +173,24 @@ function versConfiguration(d: {
 
 /** Configuration en cache local. Disponible hors ligne dès le second lancement. */
 export async function configurationLocale(): Promise<Configuration | null> {
-  return lireMeta<Configuration | null>(CLE_CACHE, null);
+  const cache = await lireMeta<Configuration | null>(CLE_CACHE, null);
+  // Un cache antérieur aux cycles n'a pas de réglage : il reçoit le défaut,
+  // pour que le premier lancement hors ligne soit déjà sur le bon cycle.
+  return cache && { ...cache, reglageCycle: lireReglageCycle(cache.reglageCycle) };
 }
 
 /**
- * Charge la configuration depuis Supabase pour une période donnée
- * (les enveloppes variables sont propres au mois) et la met en cache.
+ * Charge la configuration depuis Supabase pour le cycle qui contient la
+ * date donnée (les enveloppes variables sont propres au cycle) et la met en
+ * cache.
  */
-export async function chargerConfiguration(periode: string): Promise<Configuration | null> {
+export async function chargerConfiguration(aujourdhui: string): Promise<Configuration | null> {
   const supabase = await obtenirSupabase();
   if (!supabase || !navigator.onLine) return null;
 
   const { data: session } = await supabase.auth.getSession();
   const userId = session.session?.user.id;
   if (!userId) return null;
-
-  const [annee, mois] = periode.split('-').map(Number);
 
   const vivant = <T,>(q: T) => (q as { is: (a: string, b: null) => T }).is('deleted_at', null);
 
@@ -198,18 +207,29 @@ export async function chargerConfiguration(periode: string): Promise<Configurati
       vivant(supabase.from('one_off_liabilities').select('*')),
       vivant(supabase.from('savings_goals').select('*')),
       vivant(supabase.from('loans').select('*')),
-      supabase.from('budget_periods').select('id').eq('year', annee).eq('month', mois).maybeSingle(),
+      supabase.from('budget_periods').select('id, year, month').eq('user_id', userId),
       supabase.from('emergency_fund_settings').select('*').eq('user_id', userId).maybeSingle(),
     ]);
 
   if (profil.error || !profil.data) return null;
 
+  const [annee, mois] = cycleDe(aujourdhui, lireReglageCycle((profil.data as Ligne).budget_cycle))
+    .split('-')
+    .map(Number);
+  // À défaut de période enregistrée pour ce cycle, les enveloppes de la plus
+  // récente qui précède sont reconduites (en lecture seule) : le budget ne
+  // doit pas se vider parce que le calendrier préparé s'arrête.
+  const rang = (p: { year: number; month: number }) => p.year * 12 + p.month;
+  const periode = ((periodes.data ?? []) as { id: string; year: number; month: number }[])
+    .filter((p) => rang(p) <= annee * 12 + mois)
+    .sort((a, b) => rang(b) - rang(a))[0];
+
   let budgets: Ligne[] = [];
-  if (periodes.data?.id) {
+  if (periode) {
     const { data } = await supabase
       .from('budgets')
       .select('category_id, planned_cents')
-      .eq('period_id', periodes.data.id);
+      .eq('period_id', periode.id);
     budgets = (data ?? []) as Ligne[];
   }
 
@@ -236,7 +256,7 @@ export async function chargerConfiguration(periode: string): Promise<Configurati
  * chargée : la fixture validée du moteur. Elle porte les vraies valeurs
  * budgétaires du foyer, y compris tous les `null` des données inconnues.
  */
-export const configurationParDefaut = foyer2026;
+export const configurationParDefaut: Configuration = { ...foyer2026, reglageCycle: lireReglageCycle(null) };
 
 /**
  * Met à jour le SOLDE RÉEL d'un compte, localement puis à distance —
@@ -324,6 +344,11 @@ export async function patcherCacheConfiguration(
  * Matérialise les revenus/charges récurrents dont le jour est atteint en
  * transactions `pending`/non pointées (voir `recurrence.ts`) — plutôt que
  * de les supposer silencieusement « déjà exécutés » sans laisser de trace.
+ * Remonte jusqu'au cycle précédent, pour ne pas perdre une échéance de la
+ * veille de la paie quand l'application n'est ouverte que le lendemain —
+ * mais jamais avant le premier lancement avec les cycles : les mois
+ * antérieurs ont déjà été traités par l'ancienne logique.
+ *
  * Idempotent (id déterministe + vérification sur une saisie équivalente
  * déjà présente) : rejouable à chaque lancement sans jamais dupliquer.
  * Sans effet tant que la configuration n'est pas encore en cache local.
@@ -332,8 +357,21 @@ export async function genererOperationsRecurrentesEnAttente(): Promise<number> {
   const config = await configurationLocale();
   if (!config) return 0;
   const transactions = await db.transactions.toArray();
-  const aujourdhui = new Date().toISOString().slice(0, 10);
-  const generations = operationsRecurrentesAGenerer(config, transactions, aujourdhui);
+  const aujourdhui = aujourdhuiISO();
+  const reglage = config.reglageCycle;
+
+  let plancher = await lireMeta<string | null>('recurrentesPlancher', null);
+  if (!plancher) {
+    plancher = `${aujourdhui.slice(0, 7)}-01`;
+    await ecrireMeta('recurrentesPlancher', plancher);
+  }
+  const cyclePrecedent = bornesCycle(ajouterMois(cycleDe(aujourdhui, reglage), -1), reglage).debut;
+  const dejaGenerees = new Set(await lireMeta<string[]>('recurrentesGenerees', []));
+
+  const generations = operationsRecurrentesAGenerer(config, transactions, aujourdhui, {
+    depuis: cyclePrecedent > plancher ? cyclePrecedent : plancher,
+    dejaGenerees,
+  });
   for (const g of generations) {
     await enregistrerTransaction({
       id: g.id,
@@ -347,6 +385,10 @@ export async function genererOperationsRecurrentesEnAttente(): Promise<number> {
       pointage: 'unpointed',
       description: g.description,
     });
+  }
+  // Mémorisées : une opération supprimée par l'utilisateur ne revient pas.
+  if (generations.length > 0) {
+    await ecrireMeta('recurrentesGenerees', [...dejaGenerees, ...generations.map((g) => g.id)].slice(-500));
   }
   return generations.length;
 }

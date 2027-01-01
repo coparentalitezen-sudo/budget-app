@@ -1,5 +1,7 @@
 export * from './money.ts';
 export * from './periode.ts';
+export * from './cycle.ts';
+export * from './occurrences.ts';
 export * from './types.ts';
 export * from './budget.ts';
 export * from './epargne.ts';

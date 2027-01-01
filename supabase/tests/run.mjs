@@ -704,6 +704,22 @@ if (fail === 0) {
     if (r.rows.length > 0) throw new Error(JSON.stringify(r.rows));
   });
 
+  console.log('\n=== Cycle budgétaire ===');
+  await verifie('budget_cycle vaut NULL par défaut (réglage du moteur)', async () => {
+    const r = await db.query(`select budget_cycle from public.users where id = '${UID}'`);
+    if (r.rows[0].budget_cycle !== null) throw new Error('valeur inattendue');
+  });
+  await verifie('un réglage de paie est accepté et relu à l’identique', async () => {
+    await db.exec(`update public.users set budget_cycle =
+      '{"mode":"paie","decalage":2,"typeJours":"ouvrables","exceptions":{"2027-01":"2027-01-27"}}' where id = '${UID}'`);
+    const r = await db.query(`select budget_cycle -> 'exceptions' ->> '2027-01' as d from public.users where id = '${UID}'`);
+    if (r.rows[0].d !== '2027-01-27') throw new Error(JSON.stringify(r.rows[0]));
+  });
+  await verifie('un mode inconnu est refusé', () =>
+    doitEchouer(`update public.users set budget_cycle = '{"mode":"lunaire"}' where id = '${UID}'`, 'budget_cycle_valide'));
+  await verifie('un réglage sans mode est refusé', () =>
+    doitEchouer(`update public.users set budget_cycle = '{}' where id = '${UID}'`, 'budget_cycle_valide'));
+
   console.log('\n=== Couverture des tables attendues ===');
   await verifie('les 21 tables prévues existent', async () => {
     const attendues = [

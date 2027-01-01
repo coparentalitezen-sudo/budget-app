@@ -56,7 +56,9 @@ Node 22 minimum : le moteur exécute TypeScript nativement via
 | Besoin | Fichier |
 |---|---|
 | Arithmétique en centimes, répartitions sans perte | `packages/core/src/money.ts` |
-| Périodes, semaines bornées au mois | `packages/core/src/periode.ts` |
+| Mois calendaires | `packages/core/src/periode.ts` |
+| Cycles budgétaires de paie à paie, dates de paie, fériés | `packages/core/src/cycle.ts` |
+| Dates réelles des récurrentes | `packages/core/src/occurrences.ts` |
 | Reste à dépenser, vue hebdo, situation d'épargne | `packages/core/src/budget.ts` |
 | Cible du fonds d'urgence (3 modes) | `packages/core/src/fondUrgence.ts` |
 | Amortissement, remboursement anticipé | `packages/core/src/credits.ts` |

@@ -1,9 +1,10 @@
 /**
- * Gestion des périodes budgétaires.
- * Une période = un mois calendaire, clé "YYYY-MM".
- * La semaine est lundi -> dimanche, TOUJOURS bornée au mois courant
- * (décision : une semaine à cheval sur deux mois est coupée, car le budget
- * mensuel ne peut pas financer des jours du mois suivant).
+ * Arithmétique des mois CALENDAIRES, clé "YYYY-MM".
+ *
+ * Ce fichier ne dit pas à quel budget appartient une date : depuis les
+ * cycles de paie, c'est le rôle de `cycle.ts` (`cycleDe`, `bornesCycle`).
+ * `periodeDe` ne sert plus qu'aux notions réellement calendaires (mois de
+ * début ou de fin d'un prélèvement, mois exclus).
  */
 
 export type Periode = string; // "2026-08"
@@ -51,24 +52,6 @@ export function jourSemaine(date: DateISO): number {
   const d = new Date(`${date}T00:00:00Z`);
   const js = d.getUTCDay(); // 0 = dimanche
   return js === 0 ? 7 : js;
-}
-
-/**
- * Jours restants dans le mois, aujourd'hui inclus.
- * "Aujourd'hui inclus" car la journée en cours peut encore générer des dépenses.
- */
-export function joursRestantsMois(aujourdhui: DateISO): number {
-  const p = periodeDe(aujourdhui);
-  return joursDansMois(p) - jourDuMois(aujourdhui) + 1;
-}
-
-/**
- * Jours restants dans la semaine courante (aujourd'hui inclus),
- * tronqués à la fin du mois.
- */
-export function joursRestantsSemaine(aujourdhui: DateISO): number {
-  const jusquDimanche = 7 - jourSemaine(aujourdhui) + 1;
-  return Math.min(jusquDimanche, joursRestantsMois(aujourdhui));
 }
 
 /** Dernier jour du mois d'une période, en ISO. */

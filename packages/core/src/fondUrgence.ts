@@ -1,7 +1,7 @@
 import type { Cents } from './money.ts';
 import type { Periode } from './periode.ts';
 import type { Configuration, ObjectifEpargne, ReglageFondUrgence } from './types.ts';
-import { chargesFixesPrevues, dotationsProvisions, revenusPrevus } from './budget.ts';
+import { chargesFixesMensuelles, dotationsProvisions, revenusMensuels } from './budget.ts';
 
 /**
  * Dépenses essentielles mensuelles = ce qu'il faut vraiment décaisser
@@ -49,7 +49,7 @@ export function depensesEssentielles(
     }
   }
 
-  const chargesFixes = chargesFixesPrevues(config, p);
+  const chargesFixes = chargesFixesMensuelles(config, p);
   const provisions = dotationsProvisions(config);
 
   return {
@@ -99,7 +99,7 @@ export function cibleFondUrgence(
   const reference = reglage.periodeReference ?? p;
 
   if (reglage.mode === 'revenus') {
-    const base = revenusPrevus(config, reference);
+    const base = revenusMensuels(config, reference);
     return {
       cible: base * reglage.nombreDeMois,
       mode: 'revenus',

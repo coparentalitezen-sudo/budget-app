@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { eur } from '@budget/core/src/money.ts';
-import { periodeDe } from '@budget/core/src/periode.ts';
+import { cycleDe } from '@budget/core/src/cycle.ts';
 import type { Categorie, ChargeRecurrente, NatureCategorie, RevenuRecurrent } from '@budget/core/src/types.ts';
 import {
   activerRecurrent, archiverCategorie, chargerRegles, definirEnveloppe,
@@ -18,7 +18,7 @@ const CRITICITES: (Categorie['criticite'] | 'non_classee')[] = [
 
 export function Configurer() {
   const { config } = useConfiguration();
-  const periode = periodeDe(aujourdhuiISO());
+  const periode = cycleDe(aujourdhuiISO(), config.reglageCycle);
   const [message, setMessage] = useState<string | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [regles, setRegles] = useState<RegleCategorisation[]>([]);
@@ -129,7 +129,7 @@ export function Configurer() {
         <>
           <Carte titre={`Enveloppes — total ${montant(totalEnveloppes)}`}>
             <p className="note">
-              Une modification s’applique au mois en cours et aux suivants : c’est
+              Une modification s’applique au cycle en cours et aux suivants : c’est
               presque toujours l’intention réelle quand on ajuste un budget récurrent.
             </p>
           </Carte>
@@ -170,7 +170,7 @@ export function Configurer() {
         <>
           <Carte titre="Revenus récurrents">
             <p className="note">
-              Désactiver un élément le retire des calculs du mois en cours sans rien
+              Désactiver un élément le retire des calculs du cycle en cours sans rien
               supprimer. Supprimer est définitif : ne l’utilisez que pour une erreur de
               saisie, pas pour un revenu qui s’arrête.
             </p>
@@ -337,7 +337,7 @@ function Enveloppe({
       />
       <label className="puce">
         <input type="checkbox" checked={suivants} onChange={(e) => setSuivants(e.target.checked)} />{' '}
-        Appliquer aussi aux mois suivants
+        Appliquer aussi aux cycles suivants
       </label>
       <div className="bascule">
         <button
@@ -396,7 +396,7 @@ function NouvelleEnveloppe({
       />
       <label className="puce">
         <input type="checkbox" checked={suivants} onChange={(e) => setSuivants(e.target.checked)} />{' '}
-        Appliquer aussi aux mois suivants
+        Appliquer aussi aux cycles suivants
       </label>
       <button
         className="bouton bouton-principal"

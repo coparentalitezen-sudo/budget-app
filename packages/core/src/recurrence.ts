@@ -1,6 +1,9 @@
 import type { Cents } from './money.ts';
-import { decomposer, jourDuMois, joursDansMois, periodeDe, type DateISO, type Periode } from './periode.ts';
-import type { ChargeRecurrente, Configuration, RevenuRecurrent, Transaction } from './types.ts';
+import { bornesCycle, cycleDe, ecartJours, type BornesCycle } from './cycle.ts';
+import { datesCharge, datesRevenu, estSalaire } from './occurrences.ts';
+import { jourDuMois, periodeDe, type DateISO } from './periode.ts';
+import { normaliser } from './texte.ts';
+import type { Configuration, Transaction } from './types.ts';
 
 /**
  * Matérialisation des opérations récurrentes échues.
@@ -16,9 +19,8 @@ import type { ChargeRecurrente, Configuration, RevenuRecurrent, Transaction } fr
  * `pending`/non pointée, dès que le jour configuré est atteint — visibles
  * dans Opérations, comptées dans le solde théorique comme n'importe quelle
  * opération non pointée, et confirmées (ou corrigées) plus tard par le
- * rapprochement bancaire. `calculerRecurrentsAVenir` continue de ne
- * projeter que les échéances STRICTEMENT futures (`jour > aujourd'hui`) :
- * aucun chevauchement, donc aucun double comptage.
+ * rapprochement bancaire. `recurrentsAVenir` ne projette que les échéances
+ * STRICTEMENT futures : aucun chevauchement, donc aucun double comptage.
  *
  * Un revenu ou une charge sans jour confirmé (`jour: null`) n'est jamais
  * matérialisé ici : il n'y a pas de date certaine à laquelle déclencher la
@@ -50,118 +52,124 @@ function idDeterministe(graine: string): string {
   return `${hex32.slice(0, 8)}-${hex32.slice(8, 12)}-${hex32.slice(12, 16)}-${hex32.slice(16, 20)}-${hex32.slice(20, 32)}`;
 }
 
-/**
- * Le jour configuré, ramené au dernier jour du mois s'il le dépasse (ex. jour
- * 31 en avril, qui n'en compte que 30). Sert À LA FOIS à dater la ligne
- * générée ET à décider si l'échéance est atteinte : sans ce rabattement, une
- * charge au jour 31 (ex. Bouygues) ne serait jamais générée dans un mois de
- * moins de 31 jours, `31 <= jourDuMois(aujourdhui)` n'étant alors jamais vrai.
- */
-function jourEcheance(p: Periode, jour: number): number {
-  return Math.min(jour, joursDansMois(p));
+/** Une échéance récurrente, à sa date réelle. */
+interface Echeance {
+  elementId: string;
+  nom: string;
+  type: 'revenu' | 'depense';
+  montant: Cents;
+  categorieId: string | null;
+  date: DateISO;
+  salaire: boolean;
 }
 
-const actifSur = (e: { debut?: Periode; fin?: Periode }, p: Periode): boolean =>
-  (!e.debut || p >= e.debut) && (!e.fin || p <= e.fin);
-
-/**
- * Une opération équivalente (même type, même montant, même période) a-t-elle
- * déjà été saisie — par l'utilisateur ou par une génération précédente ?
- * Évite de matérialiser un doublon quand la vraie transaction a été entrée
- * à la main avant que cette fonction n'ait tourné.
- */
-function transactionCorrespondante(
-  transactions: Transaction[],
-  p: Periode,
-  type: 'revenu' | 'depense',
-  montant: Cents,
-): Transaction | undefined {
-  return transactions.find(
-    (t) => t.type === type && periodeDe(t.date) === p && t.montant === montant,
-  );
+function echeancesEntre(config: Configuration, b: BornesCycle): Echeance[] {
+  return [
+    ...config.revenus.flatMap((r) =>
+      datesRevenu(r, config, b).map((date): Echeance => ({
+        elementId: r.id, nom: r.nom, type: 'revenu', montant: r.montant, categorieId: null, date,
+        salaire: config.reglageCycle?.mode === 'paie' && estSalaire(r),
+      })),
+    ),
+    ...config.charges.flatMap((c) =>
+      datesCharge(c, b).map((date): Echeance => ({
+        elementId: c.id, nom: c.nom, type: 'depense', montant: c.montant, categorieId: c.categorieId, date,
+        salaire: false,
+      })),
+    ),
+  ];
 }
 
-function dejaSaisie(
-  transactions: Transaction[],
-  p: Periode,
-  type: 'revenu' | 'depense',
-  montant: Cents,
-): boolean {
-  return transactionCorrespondante(transactions, p, type, montant) !== undefined;
+/**
+ * L'identifiant porte le mois CALENDAIRE de l'échéance, jamais le cycle :
+ * il reste celui des versions précédentes, donc une opération déjà générée
+ * est reconnue après le passage aux cycles de paie — et après tout
+ * changement ultérieur de réglage.
+ */
+const idEcheance = (e: Echeance): string =>
+  idDeterministe(`${e.type === 'revenu' ? 'revenu' : 'charge'}:${e.elementId}:${periodeDe(e.date)}`);
+
+/** Écart toléré entre l'échéance et l'opération réelle, quand elles ne sont pas dans le même mois. */
+const TOLERANCE_JOURS = 10;
+/** Un salaire varie (primes, heures) et peut être versé un peu avant ou après la date calculée. */
+const TOLERANCE_JOURS_SALAIRE = 5;
+const TOLERANCE_MONTANT_SALAIRE = 0.15;
+
+/**
+ * L'opération qui couvre déjà cette échéance, s'il y en a une — générée
+ * auparavant, saisie à la main ou importée d'un relevé. Le mois calendaire
+ * ne suffit plus : un prélèvement du 1er peut passer le 31.
+ */
+function transactionCorrespondante(transactions: Transaction[], e: Echeance): Transaction | undefined {
+  const id = idEcheance(e);
+  const generee = transactions.find((t) => t.id === id);
+  if (generee) return generee;
+
+  return transactions.find((t) => {
+    const memeSens = e.type === 'revenu' ? t.type === 'revenu' : t.type === 'depense' || t.type === 'facture';
+    if (!memeSens) return false;
+    const ecart = Math.abs(ecartJours(e.date, t.date));
+    if (t.montant === e.montant) return periodeDe(t.date) === periodeDe(e.date) || ecart <= TOLERANCE_JOURS;
+    if (!e.salaire || ecart > TOLERANCE_JOURS_SALAIRE) return false;
+    return (
+      /\b(SALAIRE|PAIE)\b/.test(normaliser(`${t.commercant ?? ''} ${t.description ?? ''}`)) ||
+      Math.abs(t.montant - e.montant) <= e.montant * TOLERANCE_MONTANT_SALAIRE
+    );
+  });
+}
+
+export interface OptionsGeneration {
+  /**
+   * Remonter avant le début du cycle : une échéance de la veille de la paie
+   * ne doit pas être perdue si l'application n'a été ouverte que le lendemain.
+   */
+  depuis?: DateISO;
+  /** Identifiants déjà générés une fois : supprimés par l'utilisateur, ils ne reviennent pas. */
+  dejaGenerees?: ReadonlySet<string>;
 }
 
 export function operationsRecurrentesAGenerer(
   config: Configuration,
   transactions: Transaction[],
   aujourdhui: DateISO,
+  options: OptionsGeneration = {},
 ): OperationRecurrenteAGenerer[] {
   const compteCourant = config.comptes.find((c) => c.type === 'courant');
   if (!compteCourant) return [];
 
-  const p = periodeDe(aujourdhui);
-  const jour = jourDuMois(aujourdhui);
-  const { mois } = decomposer(p);
-  const resultats: OperationRecurrenteAGenerer[] = [];
+  const debut =
+    options.depuis ?? bornesCycle(cycleDe(aujourdhui, config.reglageCycle), config.reglageCycle).debut;
 
-  const revenusEchus: RevenuRecurrent[] = config.revenus.filter(
-    (r) => r.jour !== null && jourEcheance(p, r.jour) <= jour && actifSur(r, p),
-  );
-  for (const r of revenusEchus) {
-    if (dejaSaisie(transactions, p, 'revenu', r.montant)) continue;
-    const echeance = jourEcheance(p, r.jour!);
-    resultats.push({
-      id: idDeterministe(`revenu:${r.id}:${p}`),
-      type: 'revenu',
-      date: `${p}-${String(echeance).padStart(2, '0')}`,
-      montant: r.montant,
-      categorieId: null,
+  return echeancesEntre(config, { debut, fin: aujourdhui })
+    .filter((e) => !options.dejaGenerees?.has(idEcheance(e)) && !transactionCorrespondante(transactions, e))
+    .map((e) => ({
+      id: idEcheance(e),
+      type: e.type,
+      date: e.date,
+      montant: e.montant,
+      categorieId: e.categorieId,
       compteId: compteCourant.id,
-      description: `${r.nom} (généré automatiquement, jour ${r.jour})`,
-    });
-  }
-
-  const chargesEchues: ChargeRecurrente[] = config.charges.filter(
-    (c) =>
-      c.jour !== null &&
-      jourEcheance(p, c.jour) <= jour &&
-      actifSur(c, p) &&
-      !(c.moisExclus ?? []).includes(mois),
-  );
-  for (const c of chargesEchues) {
-    if (dejaSaisie(transactions, p, 'depense', c.montant)) continue;
-    const echeance = jourEcheance(p, c.jour!);
-    resultats.push({
-      id: idDeterministe(`charge:${c.id}:${p}`),
-      type: 'depense',
-      date: `${p}-${String(echeance).padStart(2, '0')}`,
-      montant: c.montant,
-      categorieId: c.categorieId,
-      compteId: compteCourant.id,
-      description: `${c.nom} (généré automatiquement, jour ${c.jour})`,
-    });
-  }
-
-  return resultats;
+      description: `${e.nom} (généré automatiquement, jour ${jourDuMois(e.date)})`,
+    }));
 }
 
 export interface EcheancePassee {
   nom: string;
   type: 'revenu' | 'depense';
   montant: Cents;
-  jour: number;
+  /** Date réelle de l'échéance. */
+  date: DateISO;
   /**
-   * La transaction retrouvée pour cette échéance ce mois-ci, s'il y en a
-   * une — pointée (confirmée par un relevé) ou non. `undefined` = aucune
-   * trace trouvée, ce qui ne devrait normalement pas arriver puisque
-   * `operationsRecurrentesAGenerer` en crée une automatiquement dès que le
-   * jour est atteint (sauf si l'appareil qui l'aurait générée n'a pas
-   * encore ouvert l'application depuis).
+   * La transaction retrouvée pour cette échéance, s'il y en a une — pointée
+   * (confirmée par un relevé) ou non. `undefined` = aucune trace trouvée, ce
+   * qui ne devrait normalement pas arriver puisque
+   * `operationsRecurrentesAGenerer` en crée une dès que le jour est atteint.
    */
   transaction: Transaction | undefined;
 }
 
 /**
- * Échéances confirmées (jour non `null`) déjà passées ce mois-ci, avec la
+ * Échéances confirmées déjà passées dans le cycle en cours, avec la
  * transaction qui les couvre si elle existe — pour EXPLIQUER un solde
  * théorique, jamais pour le recalculer : une échéance déjà « trouvée » ici
  * peut très bien être pointée et antérieure au dernier relevé, donc déjà
@@ -174,37 +182,14 @@ export function echeancesDejaPassees(
   transactions: Transaction[],
   aujourdhui: DateISO,
 ): EcheancePassee[] {
-  const p = periodeDe(aujourdhui);
-  const jour = jourDuMois(aujourdhui);
-  const { mois } = decomposer(p);
-  const resultats: EcheancePassee[] = [];
-
-  for (const r of config.revenus) {
-    if (r.jour === null || jourEcheance(p, r.jour) > jour || !actifSur(r, p)) continue;
-    resultats.push({
-      nom: r.nom,
-      type: 'revenu',
-      montant: r.montant,
-      jour: r.jour,
-      transaction: transactionCorrespondante(transactions, p, 'revenu', r.montant),
-    });
-  }
-
-  for (const c of config.charges) {
-    if (
-      c.jour === null ||
-      jourEcheance(p, c.jour) > jour ||
-      !actifSur(c, p) ||
-      (c.moisExclus ?? []).includes(mois)
-    ) continue;
-    resultats.push({
-      nom: c.nom,
-      type: 'depense',
-      montant: c.montant,
-      jour: c.jour,
-      transaction: transactionCorrespondante(transactions, p, 'depense', c.montant),
-    });
-  }
-
-  return resultats.sort((a, b) => a.jour - b.jour);
+  const { debut } = bornesCycle(cycleDe(aujourdhui, config.reglageCycle), config.reglageCycle);
+  return echeancesEntre(config, { debut, fin: aujourdhui })
+    .map((e) => ({
+      nom: e.nom,
+      type: e.type,
+      montant: e.montant,
+      date: e.date,
+      transaction: transactionCorrespondante(transactions, e),
+    }))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }

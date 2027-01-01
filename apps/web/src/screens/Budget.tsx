@@ -2,28 +2,30 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { synthetiserMois, synthetiserSemaine } from '@budget/core/src/budget.ts';
 import { categoriesDuMois, comparerLignes } from '@budget/core/src/comparaison.ts';
-import { ajouterMois, periodeDe } from '@budget/core/src/periode.ts';
+import { bornesCycle, cycleDe } from '@budget/core/src/cycle.ts';
+import { ajouterMois } from '@budget/core/src/periode.ts';
 import type { Configuration, Transaction } from '@budget/core/src/types.ts';
 import { Carte, Ligne, Valeur, Vide } from '../components/ui.tsx';
 import { LigneEnveloppe } from '../components/Graphiques.tsx';
 import { styleCategorie } from '../lib/categories.ts';
-import { aujourdhuiISO, montant, montantSigne, moisLong } from '../lib/format.ts';
+import { jourMois, libelleBornes, montant, montantSigne, moisLong } from '../lib/format.ts';
+import { useAujourdhui } from '../state/useAujourdhui.ts';
 import { useConfiguration, useTransactions } from '../state/useDonnees.ts';
 
 export function Budget() {
   const { config } = useConfiguration();
   const transactions = useTransactions();
   const [vue, setVue] = useState<'mois' | 'semaine' | 'comparaison'>('mois');
-  const aujourdhui = aujourdhuiISO();
-  const periodeCourante = periodeDe(aujourdhui);
+  const aujourdhui = useAujourdhui();
+  const periodeCourante = cycleDe(aujourdhui, config.reglageCycle);
 
-  // Décalage en mois par rapport au mois courant : 0 = ce mois-ci, -1 = le
-  // mois dernier... Partagé entre les vues « Mensuel » et « Comparaison »
+  // Décalage en cycles par rapport au cycle courant : 0 = celui-ci, -1 = le
+  // précédent... Partagé entre les vues « Cycle » et « Comparaison »
   // pour naviguer une seule fois. Plafonné à 0 : voir le futur n'a pas de
   // sens ici, aucune transaction ne peut encore y exister.
   const [decalage, setDecalage] = useState(0);
   const periode = ajouterMois(periodeCourante, decalage);
-  const estMoisCourant = decalage === 0;
+  const estCycleCourant = decalage === 0;
 
   const mois = synthetiserMois(config, transactions, periode);
   const semaine = synthetiserSemaine(config, transactions, aujourdhui);
@@ -33,22 +35,25 @@ export function Budget() {
       <button
         className="navigateur-fleche"
         onClick={() => setDecalage((d) => d - 1)}
-        aria-label="Mois précédent"
+        aria-label="Cycle précédent"
       >
         ‹
       </button>
-      <span className="navigateur-libelle">{moisLong(periode)}</span>
+      <span className="navigateur-libelle">
+        {moisLong(periode)}
+        <span className="navigateur-dates">{libelleBornes(mois.bornes)}</span>
+      </span>
       <button
         className="navigateur-fleche"
         onClick={() => setDecalage((d) => Math.min(0, d + 1))}
-        disabled={estMoisCourant}
-        aria-label="Mois suivant"
+        disabled={estCycleCourant}
+        aria-label="Cycle suivant"
       >
         ›
       </button>
-      {!estMoisCourant && (
+      {!estCycleCourant && (
         <button className="lien navigateur-retour" onClick={() => setDecalage(0)}>
-          Revenir à ce mois-ci
+          Revenir au cycle en cours
         </button>
       )}
     </div>
@@ -58,7 +63,7 @@ export function Budget() {
     <div className="ecran">
       <div className="bascule">
         <button className={vue === 'mois' ? 'actif' : ''} onClick={() => setVue('mois')}>
-          Mensuel
+          Cycle
         </button>
         <button className={vue === 'semaine' ? 'actif' : ''} onClick={() => setVue('semaine')}>
           Hebdomadaire
@@ -74,10 +79,11 @@ export function Budget() {
           <Ligne libelle="Budget disponible" valeur={montant(semaine.disponibleCetteSemaine)} />
           <Ligne libelle="Déjà dépensé depuis lundi" valeur={montant(semaine.depensesDepuisLundi)} />
           <Ligne libelle="Reste réellement disponible" valeur={montant(semaine.resteReelSemaine)} />
-          <Ligne libelle="Jours restants (mois)" valeur={String(semaine.joursRestantsMois)} />
+          <Ligne libelle="Jours restants (cycle)" valeur={String(semaine.joursRestantsMois)} />
           <p className="note">
-            Une semaine à cheval sur deux mois est tronquée : le budget de{' '}
-            {moisLong(periodeCourante)} ne finance pas le mois suivant.
+            Une semaine à cheval sur deux cycles est tronquée : le budget de{' '}
+            {moisLong(periodeCourante)} s’arrête le{' '}
+            {jourMois(bornesCycle(periodeCourante, config.reglageCycle).fin)}.
           </p>
         </Carte>
       )}
@@ -131,7 +137,7 @@ export function Budget() {
 }
 
 /**
- * Compare le mois affiché au mois précédent, catégorie par catégorie —
+ * Compare le cycle affiché au cycle précédent, catégorie par catégorie —
  * uniquement du réalisé (voir `categoriesDuMois`), jamais du prévisionnel :
  * comparer un budget prévu à un budget prévu ne dit rien de ce qui s'est
  * vraiment passé.
@@ -158,7 +164,8 @@ function Comparaison({
     <>
       {naviguer}
       <p className="note">
-        {moisLong(periode)} face à {moisLong(periodePrecedente)} — uniquement ce qui a été
+        {moisLong(periode)} ({libelleBornes(bornesCycle(periode, config.reglageCycle))}) face à{' '}
+        {moisLong(periodePrecedente)} ({libelleBornes(bornesCycle(periodePrecedente, config.reglageCycle))}) — uniquement ce qui a été
         réellement encaissé ou décaissé, catégorie par catégorie.
       </p>
 
@@ -197,8 +204,8 @@ function LigneComparaison({
         <span className={`comparaison-delta ${ton}`}>{montantSigne(ligne.delta)}</span>
       </div>
       <div className="comparaison-pied">
-        <span>{montant(ligne.actuel)} ce mois-ci</span>
-        <span>{montant(ligne.precedent)} le mois dernier</span>
+        <span>{montant(ligne.actuel)} ce cycle</span>
+        <span>{montant(ligne.precedent)} le précédent</span>
       </div>
     </div>
   );

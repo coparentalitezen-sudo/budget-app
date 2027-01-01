@@ -1,5 +1,6 @@
 import { clampPositif, formatEUR, somme, type Cents } from './money.ts';
-import { ecartMois, periodeDe, type DateISO, type Periode } from './periode.ts';
+import { cycleDe } from './cycle.ts';
+import { ecartMois, type DateISO, type Periode } from './periode.ts';
 import type { Configuration, EcheanceExceptionnelle } from './types.ts';
 import { budgetVariableTotal, capaciteEpargne } from './budget.ts';
 
@@ -80,10 +81,10 @@ export function analyserEcheance(
   const baseEstBorne = reste === null;
 
   const periodeEcheance: Periode | null = echeance.dateEcheance
-    ? periodeDe(echeance.dateEcheance)
+    ? cycleDe(echeance.dateEcheance, config.reglageCycle)
     : null;
   const moisAvant = periodeEcheance
-    ? Math.max(0, ecartMois(periodeDe(aujourdhui), periodeEcheance))
+    ? Math.max(0, ecartMois(cycleDe(aujourdhui, config.reglageCycle), periodeEcheance))
     : null;
 
   const scenarios: ScenarioEcheance[] = [];

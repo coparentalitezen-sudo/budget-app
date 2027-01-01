@@ -1,14 +1,15 @@
 import { projeterTousLesObjectifs, repartitionObjectif, repartitionDuMois } from '@budget/core/src/epargne.ts';
 import { cibleFondUrgence, depensesEssentielles } from '@budget/core/src/fondUrgence.ts';
 import { situationEpargne } from '@budget/core/src/budget.ts';
-import { periodeDe } from '@budget/core/src/periode.ts';
+import { cycleDe } from '@budget/core/src/cycle.ts';
 import { Carte, Ligne, Valeur } from '../components/ui.tsx';
-import { aujourdhuiISO, montant, pourcent } from '../lib/format.ts';
+import { montant, pourcent } from '../lib/format.ts';
+import { useAujourdhui } from '../state/useAujourdhui.ts';
 import { useConfiguration } from '../state/useDonnees.ts';
 
 export function Epargne() {
   const { config } = useConfiguration();
-  const periode = periodeDe(aujourdhuiISO());
+  const periode = cycleDe(useAujourdhui(), config.reglageCycle);
 
   const epargne = situationEpargne(config, periode);
   const objectifs = projeterTousLesObjectifs(config, periode);

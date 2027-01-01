@@ -1,5 +1,6 @@
 import { clampPositif, round, type Cents } from './money.ts';
-import { ecartMois, periodeDe, type DateISO } from './periode.ts';
+import { cycleDe, type ReglageCycle } from './cycle.ts';
+import { ecartMois, type DateISO } from './periode.ts';
 import type { Provision } from './types.ts';
 
 /**
@@ -39,7 +40,11 @@ export interface EtatProvision {
  * Le déficit prévisionnel est LE calcul important : il révèle les échéances
  * qui arrivent avant que la provision ait eu le temps de se constituer.
  */
-export function etatProvision(provision: Provision, aujourdhui: DateISO): EtatProvision {
+export function etatProvision(
+  provision: Provision,
+  aujourdhui: DateISO,
+  reglage?: ReglageCycle,
+): EtatProvision {
   const restant =
     provision.montantProvisionne === null
       ? null
@@ -66,7 +71,8 @@ export function etatProvision(provision: Provision, aujourdhui: DateISO): EtatPr
 
   const moisAvant = Math.max(
     0,
-    ecartMois(periodeDe(aujourdhui), periodeDe(provision.prochaineEcheance)),
+    // Une dotation par cycle : on compte les cycles, pas les mois.
+    ecartMois(cycleDe(aujourdhui, reglage), cycleDe(provision.prochaineEcheance, reglage)),
   );
 
   const provisionneALEcheance =
@@ -85,6 +91,7 @@ export function etatProvision(provision: Provision, aujourdhui: DateISO): EtatPr
 export function etatProvisions(
   provisions: Provision[],
   aujourdhui: DateISO,
+  reglage?: ReglageCycle,
 ): EtatProvision[] {
-  return provisions.map((p) => etatProvision(p, aujourdhui));
+  return provisions.map((p) => etatProvision(p, aujourdhui, reglage));
 }

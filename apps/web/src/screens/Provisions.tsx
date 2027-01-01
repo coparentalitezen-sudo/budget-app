@@ -14,7 +14,7 @@ const LIBELLE_FAISABILITE: Record<string, string> = {
 export function Provisions() {
   const { config } = useConfiguration();
   const aujourdhui = aujourdhuiISO();
-  const provisions = etatProvisions(config.provisions, aujourdhui);
+  const provisions = etatProvisions(config.provisions, aujourdhui, config.reglageCycle);
   const echeances = analyserEcheances(config, aujourdhui);
   const annee = Number(aujourdhui.slice(0, 4));
 

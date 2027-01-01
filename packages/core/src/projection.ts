@@ -1,5 +1,7 @@
 import { somme, round, type Cents } from './money.ts';
-import { jourDuMois, joursRestantsMois, periodeDe, type DateISO } from './periode.ts';
+import { ajouterJours, bornesCycle, cycleDe, datesDuJour, ecartJours, joursRestantsCycle } from './cycle.ts';
+import { actifSansDate, datesCharge, datesRevenu, estSalaire } from './occurrences.ts';
+import type { DateISO } from './periode.ts';
 import type { Compte, Configuration, Transaction } from './types.ts';
 import { situationEpargne, synthetiserMois } from './budget.ts';
 import { calculerSoldeTheorique, type SoldeCompte } from './rapprochement.ts';
@@ -7,6 +9,39 @@ import { calculerSoldeTheorique, type SoldeCompte } from './rapprochement.ts';
 export interface LigneRecurrente {
   nom: string;
   montant: Cents;
+  /** Date réelle attendue. `null` = jour non confirmé. */
+  date: DateISO | null;
+}
+
+/**
+ * Récurrentes attendues de DEMAIN à la fin du cycle, chacune à sa date
+ * réelle — celles d'aujourd'hui sont déjà matérialisées par
+ * `operationsRecurrentesAGenerer`, donc jamais comptées deux fois.
+ */
+export function recurrentsAVenir(
+  config: Configuration,
+  aujourdhui: DateISO,
+): { revenus: LigneRecurrente[]; charges: LigneRecurrente[]; provisions: LigneRecurrente[] } {
+  const p = cycleDe(aujourdhui, config.reglageCycle);
+  const reste = { debut: ajouterJours(aujourdhui, 1), fin: bornesCycle(p, config.reglageCycle).fin };
+
+  return {
+    // Revenu sans date confirmée -> supposé déjà encaissé (prudent).
+    revenus: config.revenus.flatMap((r) =>
+      datesRevenu(r, config, reste).map((date) => ({ nom: r.nom, montant: r.montant, date })),
+    ),
+    // Charge sans date confirmée -> supposée encore à décaisser (prudent).
+    charges: config.charges.flatMap((c): LigneRecurrente[] =>
+      c.jour === null
+        ? actifSansDate(c, p) ? [{ nom: c.nom, montant: c.montant, date: null }] : []
+        : datesCharge(c, reste).map((date) => ({ nom: c.nom, montant: c.montant, date })),
+    ),
+    // Une dotation est versée une seule fois par cycle.
+    provisions: config.provisions.flatMap((pr): LigneRecurrente[] => {
+      const date = pr.jourDotation === null ? null : datesDuJour(pr.jourDotation, reste)[0];
+      return date === undefined ? [] : [{ nom: pr.nom, montant: pr.dotationMensuelle, date }];
+    }),
+  };
 }
 
 interface RecurrentsAVenir {
@@ -24,7 +59,7 @@ interface RecurrentsAVenir {
 
 /**
  * Opérations récurrentes (revenus, charges, provisions, épargne) attendues
- * d'ici la fin du mois — utilisé à la fois par `projeterSolde` et par
+ * d'ici la fin du cycle — utilisé à la fois par `projeterSolde` et par
  * `projeterSoldeTheorique`, pour que les deux ne divergent jamais sur ce
  * qui compte comme « à venir ».
  *
@@ -41,35 +76,25 @@ function calculerRecurrentsAVenir(
   transactions: Transaction[],
   aujourdhui: DateISO,
 ): RecurrentsAVenir {
-  const p = periodeDe(aujourdhui);
-  const jour = jourDuMois(aujourdhui);
+  const p = cycleDe(aujourdhui, config.reglageCycle);
 
   const fluxNonDates = [
-    ...config.revenus.filter((r) => r.jour === null).map((r) => r.nom),
+    ...config.revenus
+      .filter((r) => r.jour === null && !(config.reglageCycle?.mode === 'paie' && estSalaire(r)))
+      .map((r) => r.nom),
     ...config.charges.filter((c) => c.jour === null).map((c) => c.nom),
     ...config.provisions.filter((pr) => pr.jourDotation === null).map((pr) => pr.nom),
   ];
 
-  const actif = (e: { debut?: string; fin?: string }) =>
-    (!e.debut || p >= e.debut) && (!e.fin || p <= e.fin);
+  const {
+    revenus: revenusAVenirDetail,
+    charges: chargesAVenirDetail,
+    provisions: provisionsAVenirDetail,
+  } = recurrentsAVenir(config, aujourdhui);
 
-  // Revenu sans jour confirmé -> supposé déjà encaissé (prudent).
-  const revenusEchus = config.revenus.filter((r) => actif(r) && r.jour !== null && r.jour > jour);
-  // Charge sans jour confirmé -> supposée encore à décaisser (prudent).
-  const chargesEchues = config.charges.filter(
-    (c) => actif(c) && (c.jour === null || c.jour > jour),
-  );
-  const provisionsEchues = config.provisions.filter(
-    (pr) => pr.jourDotation === null || pr.jourDotation > jour,
-  );
-
-  const revenusAVenirDetail = revenusEchus.map((r) => ({ nom: r.nom, montant: r.montant }));
-  const chargesAVenirDetail = chargesEchues.map((c) => ({ nom: c.nom, montant: c.montant }));
-  const provisionsAVenirDetail = provisionsEchues.map((pr) => ({ nom: pr.nom, montant: pr.dotationMensuelle }));
-
-  const revenusAVenir = somme(revenusEchus.map((r) => r.montant));
-  const chargesAVenir = somme(chargesEchues.map((c) => c.montant));
-  const provisionsAVenir = somme(provisionsEchues.map((pr) => pr.dotationMensuelle));
+  const revenusAVenir = somme(revenusAVenirDetail.map((l) => l.montant));
+  const chargesAVenir = somme(chargesAVenirDetail.map((l) => l.montant));
+  const provisionsAVenir = somme(provisionsAVenirDetail.map((l) => l.montant));
 
   const mois = synthetiserMois(config, transactions, p);
   // On projette le versement RÉELLEMENT exécutable, pas l'objectif théorique :
@@ -104,7 +129,7 @@ export interface ProjectionSolde {
 }
 
 /**
- * Risque de découvert à fin de mois, sous deux hypothèses de dépense
+ * Risque de découvert à fin de cycle, sous deux hypothèses de dépense
  * variable — sert uniquement à `genererAlertes` (voir `alertes.ts`).
  *
  * Part du solde THÉORIQUE (relevé + opérations non pointées), pas du seul
@@ -118,10 +143,9 @@ export function projeterSolde(
   transactions: Transaction[],
   aujourdhui: DateISO,
 ): ProjectionSolde {
-  const p = periodeDe(aujourdhui);
-  const jour = jourDuMois(aujourdhui);
-  const jrMois = joursRestantsMois(aujourdhui);
-  const joursEcoules = jour;
+  const p = cycleDe(aujourdhui, config.reglageCycle);
+  const jrCycle = joursRestantsCycle(aujourdhui, config.reglageCycle);
+  const joursEcoules = ecartJours(bornesCycle(p, config.reglageCycle).debut, aujourdhui) + 1;
 
   const compteCourant = config.comptes.find((c) => c.type === 'courant');
   const soldeActuel = compteCourant ? calculerSoldeTheorique(transactions, compteCourant).soldeTheorique : null;
@@ -131,7 +155,7 @@ export function projeterSolde(
 
   const mois = synthetiserMois(config, transactions, p);
   const rythme = joursEcoules > 0 ? round(mois.depensesVariables / joursEcoules) : 0;
-  const variablesAVenirTendanciel = rythme * jrMois;
+  const variablesAVenirTendanciel = rythme * jrCycle;
   const variablesAVenirPrudent = Math.max(0, mois.resteADepenser);
 
   // Sans solde de départ, aucune projection n'est produite : afficher un
@@ -168,7 +192,7 @@ export interface SoldeTheoriqueProjete extends SoldeCompte {
 
 /**
  * Solde théorique du compte courant, enrichi des opérations RÉCURRENTES
- * encore attendues d'ici la fin du mois (revenus, charges, provisions,
+ * encore attendues d'ici la fin du cycle (revenus, charges, provisions,
  * épargne — jamais les dépenses variables, trop incertaines pour être
  * comptées comme un fait). `soldeTheorique` porte donc :
  *

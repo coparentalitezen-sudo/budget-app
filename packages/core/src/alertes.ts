@@ -1,4 +1,5 @@
 import { formatEUR, type Cents } from './money.ts';
+import { cycleDe } from './cycle.ts';
 import { ecartMois, periodeDe, type DateISO } from './periode.ts';
 import type { Configuration, Transaction } from './types.ts';
 import { situationEpargne, synthetiserMois } from './budget.ts';
@@ -26,7 +27,7 @@ export function genererAlertes(
   transactions: Transaction[],
   aujourdhui: DateISO,
 ): Alerte[] {
-  const p = periodeDe(aujourdhui);
+  const p = cycleDe(aujourdhui, config.reglageCycle);
   const alertes: Alerte[] = [];
   const mois = synthetiserMois(config, transactions, p);
 
@@ -99,7 +100,7 @@ export function genererAlertes(
   }
 
   /* --- Provisions ------------------------------------------------ */
-  for (const etat of etatProvisions(config.provisions, aujourdhui)) {
+  for (const etat of etatProvisions(config.provisions, aujourdhui, config.reglageCycle)) {
     if (etat.couverte === null) {
       // Deux causes possibles, jamais confondues dans le message.
       const manques: string[] = [];
@@ -134,7 +135,9 @@ export function genererAlertes(
     alertes.push({
       code: 'solde_negatif_projete',
       niveau: (projection.soldeProjeteTendanciel ?? 0) < 0 ? 'critique' : 'attention',
-      titre: 'Risque de solde négatif en fin de mois',
+      titre: config.reglageCycle?.mode === 'paie'
+        ? 'Risque de solde négatif avant la prochaine paie'
+        : 'Risque de solde négatif en fin de mois',
       detail:
         `Projection prudente : ${formatEUR(projection.soldeProjetePrudent)}. ` +
         `Projection au rythme actuel : ${formatEUR(projection.soldeProjeteTendanciel!)}.`,
@@ -145,7 +148,7 @@ export function genererAlertes(
   /* --- Fin de crédit : opportunité d'épargne --------------------- */
   for (const charge of config.charges) {
     if (!charge.fin) continue;
-    const restant = ecartMois(p, charge.fin);
+    const restant = ecartMois(periodeDe(aujourdhui), charge.fin);
     if (restant >= 0 && restant <= 2) {
       alertes.push({
         code: 'fin_credit_proche',

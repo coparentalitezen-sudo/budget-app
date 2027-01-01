@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { inventaireInconnues } from '@budget/core/src/inconnues.ts';
 import { Carte, Etiquette, Ligne } from '../components/ui.tsx';
 import { montant } from '../lib/format.ts';
+import { lireReglageCycle } from '@budget/core/src/cycle.ts';
+import { ReglageCycleBudgetaire } from '../components/ReglageCycle.tsx';
 import { useConfiguration, useOutboxCount } from '../state/useDonnees.ts';
 import { definirSoldeCompte, definirSoldeObjectif } from '../db/repository.ts';
 import { useSession } from '../lib/session.tsx';
@@ -89,6 +91,8 @@ export function Parametres() {
           ))}
         </div>
       </Carte>
+
+      <ReglageCycleBudgetaire reglage={lireReglageCycle(config.reglageCycle)} />
 
       <Carte titre="Synchronisation">
         <Ligne libelle="Supabase" valeur={supabaseConfigure ? 'Configuré' : 'Non configuré'} />

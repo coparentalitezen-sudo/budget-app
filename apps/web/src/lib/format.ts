@@ -1,3 +1,4 @@
+import type { BornesCycle } from '@budget/core/src/cycle.ts';
 import { formatEUR, type Cents } from '@budget/core/src/money.ts';
 
 /**
@@ -53,14 +54,33 @@ export function jourMois(iso: string): string {
   return `${j} ${NOMS_MOIS[m - 1]}`;
 }
 
+const MOIS_COURTS = [
+  'janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.',
+];
+
+/** Bornes d'un cycle : "29 déc. → 27 janv.". */
+export function libelleBornes({ debut, fin }: BornesCycle): string {
+  const court = (iso: string) => {
+    const [, m, j] = iso.split('-').map(Number);
+    return `${j} ${MOIS_COURTS[m - 1]}`;
+  };
+  return `${court(debut)} → ${court(fin)}`;
+}
+
 /** Comme `montant`, mais préfixe les valeurs positives ou nulles d'un « + ». */
 export function montantSigne(valeur: Cents | null | undefined): string {
   if (valeur === null || valeur === undefined) return INCONNU;
   return valeur >= 0 ? `+${formatEUR(valeur)}` : formatEUR(valeur);
 }
 
+/**
+ * Date du jour à l'heure LOCALE. `toISOString()` donne l'heure UTC : entre
+ * minuit et 1 h (2 h l'été), il renvoyait encore la veille — donc l'ancien
+ * cycle au début du jour de paie.
+ */
 export function aujourdhuiISO(): string {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 /** Montant arrondi à l'euro, sans décimales, pour les étiquettes compactes (calendrier, flux). */

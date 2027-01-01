@@ -270,6 +270,7 @@ body {
 }
 .navigateur-fleche:disabled { opacity: 0.35; }
 .navigateur-libelle { font-weight: 600; flex: 1; text-align: center; }
+.navigateur-dates { display: block; font-size: 12px; font-weight: 400; color: var(--texte-doux); }
 .navigateur-retour { font-size: 12px; }
 
 .comparaison-ligne { padding: 10px 0; }

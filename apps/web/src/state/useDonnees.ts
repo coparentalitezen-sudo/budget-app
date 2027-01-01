@@ -6,7 +6,7 @@ import {
   configurationLocale,
   configurationParDefaut,
 } from '../db/repository.ts';
-import { periodeDe } from '@budget/core/src/periode.ts';
+import { useAujourdhui } from './useAujourdhui.ts';
 import { statutJustificatif, type StatutJustificatif } from '@budget/core/src/justificatifs.ts';
 import type { Configuration, Transaction } from '@budget/core/src/types.ts';
 
@@ -19,17 +19,19 @@ import type { Configuration, Transaction } from '@budget/core/src/types.ts';
  */
 export function useConfiguration(): { config: Configuration; source: 'cache' | 'distant' | 'defaut' } {
   const [source, setSource] = useState<'cache' | 'distant' | 'defaut'>('defaut');
+  // Rechargée chaque jour : le jour de la paie ouvre un cycle, donc ses enveloppes.
+  const aujourdhui = useAujourdhui();
 
   useEffect(() => {
     let annule = false;
     void (async () => {
       const cache = await configurationLocale();
       if (cache && !annule) setSource('cache');
-      const distante = await chargerConfiguration(periodeDe(new Date().toISOString().slice(0, 10)));
+      const distante = await chargerConfiguration(aujourdhui);
       if (distante && !annule) setSource('distant');
     })();
     return () => { annule = true; };
-  }, []);
+  }, [aujourdhui]);
 
   // Lecture EN DIRECT du cache local (comme `useTransactions`) : toute
   // écriture qui touche la configuration (rafraîchissement réseau, création

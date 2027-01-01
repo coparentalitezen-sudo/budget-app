@@ -1,5 +1,6 @@
 import { repartir, type Cents } from './money.ts';
-import { ajouterMois, finDeMois, type Periode } from './periode.ts';
+import { bornesCycle, type ReglageCycle } from './cycle.ts';
+import { ajouterMois, type Periode } from './periode.ts';
 import type { Configuration, ObjectifEpargne } from './types.ts';
 import { situationEpargne } from './budget.ts';
 import { resoudreObjectifs } from './fondUrgence.ts';
@@ -70,6 +71,7 @@ export function projeterObjectif(
   objectif: ObjectifEpargne,
   versementMensuel: Cents,
   periodeDepart: Periode,
+  reglage?: ReglageCycle,
 ): ProjectionObjectif {
   const base: ProjectionObjectif = {
     objectifId: objectif.id,
@@ -95,7 +97,7 @@ export function projeterObjectif(
 
   if (restant <= 0) {
     base.moisRestants = 0;
-    base.dateAtteinte = finDeMois(periodeDepart);
+    base.dateAtteinte = bornesCycle(periodeDepart, reglage).fin;
     return base;
   }
 
@@ -103,7 +105,7 @@ export function projeterObjectif(
 
   const mois = Math.ceil(restant / versementMensuel);
   base.moisRestants = mois;
-  base.dateAtteinte = finDeMois(ajouterMois(periodeDepart, mois - 1));
+  base.dateAtteinte = bornesCycle(ajouterMois(periodeDepart, mois - 1), reglage).fin;
   return base;
 }
 
@@ -115,6 +117,6 @@ export function projeterTousLesObjectifs(
   // La cible du fonds d'urgence est résolue dynamiquement, jamais figée.
   return resoudreObjectifs(config, p).map((o) => {
     const versement = repartition.find((r) => r.objectifId === o.id)?.montant ?? 0;
-    return projeterObjectif(o, versement, p);
+    return projeterObjectif(o, versement, p, config.reglageCycle);
   });
 }

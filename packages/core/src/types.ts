@@ -1,4 +1,5 @@
 import type { Cents } from './money.ts';
+import type { ReglageCycle } from './cycle.ts';
 import type { DateISO, Periode } from './periode.ts';
 
 /* ------------------------------------------------------------------ */
@@ -297,6 +298,8 @@ export interface Configuration {
   /** Mode de calcul de la cible du fonds d'urgence. */
   reglageFondUrgence: ReglageFondUrgence;
   reglageTresorerie: ReglageTresorerie;
+  /** Découpage des cycles budgétaires. Absent = mois calendaires. */
+  reglageCycle?: ReglageCycle;
   /**
    * Paramètres explicitement non confirmés. Remontés en alertes `info`
    * pour qu'aucune inconnue ne reste invisible.
