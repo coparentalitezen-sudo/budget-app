@@ -192,15 +192,15 @@ export function Dashboard({
         <AnneauRestant
           segments={segmentsRestant}
           depasse={mois.resteADepenser < 0}
-          valeur={montant(mois.resteADepenser)}
+          valeur={montant(Math.abs(mois.resteADepenser))}
           libelle={mois.resteADepenser < 0 ? 'de dépassement' : `restant sur ${montant(mois.budgetVariable)}`}
         />
         <div className="principale-pied">
           <span>
-            <strong>{montant(semaine.disponibleCetteSemaine)}</strong> d’ici dimanche
+            <strong>{montant(Math.max(0, semaine.disponibleCetteSemaine))}</strong> d’ici dimanche
           </span>
           <span>
-            <strong>{montant(semaine.allocationQuotidienne)}</strong> par jour
+            <strong>{montant(Math.max(0, semaine.allocationQuotidienne))}</strong> par jour
           </span>
           <span>
             <strong>{semaine.joursRestantsMois}</strong> jours restants

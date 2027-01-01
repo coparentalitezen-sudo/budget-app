@@ -5,6 +5,7 @@ import { empreinte } from '../db/doublons.ts';
 import { chargerRegles } from '../db/configuration.ts';
 import { enregistrerTransaction, supprimerTransaction } from '../db/dexie.ts';
 import { categoriserLot } from '../import/regles.ts';
+import { ModifierOperation } from '../components/ModifierOperation.tsx';
 import { Carte, Etiquette, Vide } from '../components/ui.tsx';
 import { OperationARenseigner } from '../components/ARenseigner.tsx';
 import { dateCourte, libelleBornes, moisLong, montant } from '../lib/format.ts';
@@ -48,6 +49,7 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
   const [editionCategorieId, setEditionCategorieId] = useState<string | null>(null);
   const [enregistrementCategorieId, setEnregistrementCategorieId] = useState<string | null>(null);
 
+  const [modificationId, setModificationId] = useState<string | null>(null);
   const [changementTypeId, setChangementTypeId] = useState<string | null>(null);
   const [erreurType, setErreurType] = useState<string | null>(null);
 
@@ -462,6 +464,9 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
                       {validationEnCours === t.id ? 'Validation…' : 'Valider'}
                     </button>
                   )}
+                  {t.pointage !== 'pointed' && modificationId !== t.id && (
+                    <button className="lien" onClick={() => setModificationId(t.id)}>Modifier</button>
+                  )}
                   <button
                     className="lien lien-detail"
                     disabled={suppressionEnCours === t.id}
@@ -470,12 +475,19 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
                     {suppressionEnCours === t.id ? 'Suppression…' : 'Supprimer'}
                   </button>
                 </div>
+                {modificationId === t.id && (
+                  <ModifierOperation transaction={t} onFerme={() => setModificationId(null)} />
+                )}
               </div>
             );
           })}
         </Carte>
       ))}
 
+      <p className="note">
+        Une opération pointée vient du relevé : touchez « Pointée » pour la dépointer
+        avant de la modifier.
+      </p>
       <p className="note">
         Un doublon possible est signalé, jamais supprimé : deux dépenses identiques
         le même jour sont parfois bien réelles.
