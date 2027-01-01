@@ -129,6 +129,8 @@ export function capaciteEpargne(config: Configuration, p: Periode): Cents {
 
 export interface Realise {
   revenus: Cents;
+  remboursements: Cents;
+  capitalEmprunte: Cents;
   chargesFixes: Cents;
   depensesVariables: Cents;
   provisions: Cents;
@@ -159,6 +161,8 @@ export function calculerRealise(
 
   const realise: Realise = {
     revenus: 0,
+    remboursements: 0,
+    capitalEmprunte: 0,
     chargesFixes: 0,
     depensesVariables: 0,
     provisions: 0,
@@ -170,6 +174,10 @@ export function calculerRealise(
     const nature = natureDe(config.categories, t.categorieId);
 
     switch (t.type) {
+      case 'capital_emprunte':
+        realise.capitalEmprunte += t.montant;
+        break;
+
       case 'revenu':
         realise.revenus += t.montant;
         break;
@@ -196,13 +204,13 @@ export function calculerRealise(
         break;
 
       case 'remboursement':
-        // Un remboursement reconstitue l'enveloppe de sa catégorie d'origine.
-        if (nature === 'variable' || nature === null) {
+        // Un remboursement est un crédit bancaire, jamais un revenu ordinaire.
+        realise.remboursements += t.montant;
+        // Seule une catégorie variable connue peut recréditer son enveloppe.
+        if (nature === 'variable' && t.categorieId !== null) {
           realise.depensesVariables -= t.montant;
-          const cle = t.categorieId ?? 'non_categorise';
+          const cle = t.categorieId;
           realise.parCategorie.set(cle, (realise.parCategorie.get(cle) ?? 0) - t.montant);
-        } else {
-          realise.revenus += t.montant;
         }
         break;
 
@@ -237,6 +245,8 @@ export interface SyntheseMensuelle {
   bornes: BornesCycle;
   revenusPrevus: Cents;
   revenusRealises: Cents;
+  remboursements: Cents;
+  capitalEmprunte: Cents;
   chargesFixes: Cents;
   provisions: Cents;
   budgetVariable: Cents;
@@ -281,6 +291,8 @@ export function synthetiserMois(
     bornes: bornesCycle(p, config.reglageCycle),
     revenusPrevus: revenusPrevus(config, p),
     revenusRealises: realise.revenus,
+    remboursements: realise.remboursements,
+    capitalEmprunte: realise.capitalEmprunte,
     chargesFixes: chargesFixesPrevues(config, p),
     provisions: dotationsProvisions(config),
     budgetVariable: budgetVar,

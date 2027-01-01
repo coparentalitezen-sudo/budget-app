@@ -55,10 +55,14 @@ export function categoriesDuMois(
       case 'facture':
         ajouter(depenses, t.categorieId, t.montant);
         break;
-      case 'remboursement':
-        // Un remboursement reconstitue l'enveloppe de sa catégorie d'origine.
-        ajouter(depenses, t.categorieId, -t.montant);
+      case 'remboursement': {
+        // Ne pas faire apparaître une dépense négative sans catégorie d'origine.
+        const nature = config.categories.find((c) => c.id === t.categorieId)?.nature;
+        if (nature === 'variable' || nature === 'fixe' || nature === 'provision') {
+          ajouter(depenses, t.categorieId, -t.montant);
+        }
         break;
+      }
       // 'transfert', 'epargne', 'reprise_epargne' : mouvements internes
       // entre comptes propres, jamais un revenu ni une dépense -- exclus.
     }

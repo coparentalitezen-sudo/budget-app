@@ -1,7 +1,8 @@
 import { obtenirSupabase } from '../lib/supabase.ts';
 import { ecrireMeta, lireMeta } from './dexie.ts';
-import { chargerConfiguration, patcherCacheConfiguration } from './repository.ts';
-import type { ReglageCycle } from '@budget/core/src/cycle.ts';
+import { chargerConfiguration, configurationLocale, patcherCacheConfiguration } from './repository.ts';
+import { bornesCycle, cycleDe, type ReglageCycle } from '@budget/core/src/cycle.ts';
+import { periodeDe } from '@budget/core/src/periode.ts';
 import { aujourdhuiISO } from '../lib/format.ts';
 import type { RegleCategorisation } from '../import/regles.ts';
 import type { Categorie, ChargeRecurrente, LigneBudget, NatureCategorie, RevenuRecurrent } from '@budget/core/src/types.ts';
@@ -398,4 +399,71 @@ export async function supprimerRegle(id: string): Promise<void> {
   const { error } = await supabase.from('categorization_rules').delete().eq('id', id);
   if (error) throw new Error(error.message);
   await chargerRegles();
+}
+
+/** Enregistre la sélection seule, en un lot, sans toucher aux autres cycles. */
+export async function enregistrerEnveloppesMensuelles(periode: string, lignes: LigneBudget[]): Promise<void> {
+  const locale = await configurationLocale();
+  const courante = cycleDe(aujourdhuiISO(), locale?.reglageCycle);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periode) || periode < courante) {
+    throw new Error('Choisissez le cycle en cours ou un cycle à venir.');
+  }
+  if (lignes.length === 0 || lignes.some((l) => !Number.isSafeInteger(l.montantPrevu) || l.montantPrevu < 0)) {
+    throw new Error('Vérifiez les montants à enregistrer.');
+  }
+  const supabase = await client();
+  const { data: session, error: erreurSession } = await supabase.auth.getSession();
+  const userId = session.session?.user.id;
+  if (erreurSession || !userId) throw new Error('Connectez-vous pour enregistrer ce cycle.');
+  const ids = [...new Set(lignes.map((l) => l.categorieId))];
+  const {data: categories, error: erreurCategories} = await supabase.from('categories')
+    .select('id').eq('user_id',userId).eq('nature','variable').is('deleted_at',null).in('id', ids);
+  if (erreurCategories || categories?.length !== ids.length || ids.length !== lignes.length) {
+    throw new Error('Une catégorie a changé. Rechargez le budget avant de réessayer.');
+  }
+  // Vérifie aussi les charges configurées depuis un autre appareil. Une
+  // catégorie récurrente reste protégée même si elle est de nature variable.
+  const [year, month] = periode.split('-').map(Number);
+  // Le cycle touche deux mois : une charge active dans l'un ou l'autre protège
+  // l'enveloppe, comme dans `proposerEnveloppes`.
+  const { debut: premier, fin: dernier } = bornesCycle(periode, locale?.reglageCycle);
+  const moisTouches = [...new Set([Number(periodeDe(premier).slice(5)), month!])];
+  const { data: charges, error: erreurCharges } = await supabase.from('recurring_expenses')
+    .select('category_id,starts_on,ends_on,excluded_months').eq('user_id',userId).eq('is_active',true)
+    .is('deleted_at',null).in('category_id',ids);
+  if (erreurCharges || charges?.some(c=> (!c.starts_on || c.starts_on<=dernier) &&
+    (!c.ends_on || c.ends_on>=premier) && moisTouches.some((m) => !c.excluded_months?.includes(m)))) {
+    throw new Error('Une charge récurrente protège cette enveloppe. Rechargez le budget.');
+  }
+
+  const trouver = () => supabase.from('budget_periods')
+    .select('id,is_closed').eq('user_id',userId).eq('year',year).eq('month',month).maybeSingle();
+  let aEcrire = lignes;
+  let {data: mois, error: erreurMois} = await trouver();
+  if (erreurMois) throw new Error('Impossible de vérifier le cycle.');
+  if (!mois) {
+    const { error } = await supabase.from('budget_periods').upsert({user_id:userId,year,month},
+      {onConflict:'user_id,year,month',ignoreDuplicates:true});
+    if (error) throw new Error('Impossible de préparer ce cycle.');
+    ({data:mois,error:erreurMois}=await trouver());
+    // Les enveloppes affichées pour ce cycle étaient reconduites du précédent
+    // (voir `chargerConfiguration`) : les écrire toutes, sinon seules les
+    // lignes modifiées subsisteraient.
+    if (periode === courante && locale) {
+      const modifiees = new Set(lignes.map((l) => l.categorieId));
+      aEcrire = [...locale.budgetVariable.filter((l) => !modifiees.has(l.categorieId)), ...lignes];
+    }
+  }
+  if (erreurMois || !mois || mois.is_closed) throw new Error('Ce cycle est clôturé ou indisponible.');
+  const periodeId = mois.id;
+  const {error} = await supabase.from('budgets').upsert(aEcrire.map((l)=>({
+    user_id:userId,period_id:periodeId,category_id:l.categorieId,planned_cents:l.montantPrevu,
+  })),{onConflict:'period_id,category_id'});
+  if (error) throw new Error('Les enveloppes n’ont pas pu être enregistrées.');
+  if (periode === courante) {
+    const edits=new Map(lignes.map((l)=>[l.categorieId,l]));
+    await patcherCacheConfiguration(c=>({...c,budgetVariable:[
+      ...c.budgetVariable.filter((l)=>!edits.has(l.categorieId)), ...lignes,
+    ]}));
+  }
 }

@@ -79,8 +79,8 @@ describe('projeterSoldeTheorique : solde du relevé + non pointées + récurrent
     assert.deepEqual(
       r.chargesAVenirDetail.sort((a, b) => a.nom.localeCompare(b.nom)),
       [
-        { nom: 'Assurance', montant: eur(50), date: null },
-        { nom: 'Internet', montant: eur(40), date: '2026-08-20' },
+        { nom: 'Assurance', montant: eur(50), date: null, categorieId: 'cat1' },
+        { nom: 'Internet', montant: eur(40), date: '2026-08-20', categorieId: 'cat1' },
       ],
     );
     assert.deepEqual(r.provisionsAVenirDetail, [{ nom: 'Impôts', montant: eur(100), date: '2026-08-20' }]);

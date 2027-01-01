@@ -13,7 +13,7 @@ import { useAujourdhui } from '../state/useAujourdhui.ts';
 import { useConfiguration, useTransactions } from '../state/useDonnees.ts';
 
 const TYPES: (TypeTransaction | 'tous')[] = [
-  'tous', 'depense', 'revenu', 'facture', 'remboursement', 'epargne', 'transfert',
+  'tous', 'depense', 'revenu', 'capital_emprunte', 'facture', 'remboursement', 'epargne', 'transfert',
 ];
 
 const LIBELLE_SOURCE: Record<SourceTransaction, string> = {
@@ -47,6 +47,23 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
   const [suppressionEnCours, setSuppressionEnCours] = useState<string | null>(null);
   const [editionCategorieId, setEditionCategorieId] = useState<string | null>(null);
   const [enregistrementCategorieId, setEnregistrementCategorieId] = useState<string | null>(null);
+
+  const [changementTypeId, setChangementTypeId] = useState<string | null>(null);
+  const [erreurType, setErreurType] = useState<string | null>(null);
+
+  const classerCredit = async (t: Transaction, nouveauType: 'revenu' | 'remboursement') => {
+    if ((t.type !== 'revenu' && t.type !== 'remboursement') || t.type === nouveauType) return;
+    setChangementTypeId(t.id);
+    setErreurType(null);
+    try {
+      // Même opération bancaire : montant, date, catégorie et pointage inchangés.
+      await enregistrerTransaction({ ...t, type: nouveauType });
+    } catch {
+      setErreurType('Ce classement n’a pas pu être enregistré. Réessayez.');
+    } finally {
+      setChangementTypeId(null);
+    }
+  };
 
   const nomCategorie = (id: string | null) =>
     config.categories.find((c) => c.id === id)?.nom ?? 'Non catégorisé';
@@ -362,6 +379,7 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
         </button>
       )}
 
+      {erreurType && <p role="alert">{erreurType}</p>}
       {parJour.length === 0 && (
         <Vide message="Aucune transaction. Utilisez le bouton + pour en saisir une, même hors ligne." />
       )}
@@ -370,6 +388,7 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
         <Carte key={date} titre={dateCourte(date)}>
           {lignes.map((t) => {
             const suspect = (empreintesMultiples.get(empreinte(t)) ?? 0) > 1;
+            const estCredit = t.type === 'revenu' || t.type === 'remboursement' || t.type === 'capital_emprunte';
             return (
               <div key={t.id} className="transaction">
                 <div className="transaction-principal">
@@ -378,9 +397,9 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
                     {t.commercant ?? t.description ?? nomCategorie(t.categorieId)}
                   </span>
                   <span
-                    className={`transaction-montant ton-${t.type === 'revenu' ? 'positif' : 'neutre'}`}
+                    className={`transaction-montant ton-${estCredit ? 'positif' : 'neutre'}`}
                   >
-                    {t.type === 'revenu' ? '+' : '−'} {montant(t.montant)}
+                    {estCredit ? '+' : '−'} {montant(t.montant)}
                   </span>
                 </div>
                 <div className="transaction-meta">
@@ -395,7 +414,7 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
                     >
                       <option value="">Non catégorisé</option>
                       {config.categories
-                        .filter((c) => (t.type === 'revenu' ? c.nature === 'revenu' : c.nature !== 'revenu'))
+                        .filter((c) => t.type === 'remboursement' || (t.type === 'revenu' ? c.nature === 'revenu' : c.nature !== 'revenu'))
                         .map((c) => (
                           <option key={c.id} value={c.id}>{c.nom}</option>
                         ))}
@@ -413,6 +432,17 @@ export function Transactions({ vueInitiale }: { vueInitiale?: 'a_renseigner' } =
                     {t.statut === 'pending' ? 'En attente' : 'Validée'}
                   </Etiquette>
                   <Etiquette>{LIBELLE_SOURCE[t.source]}</Etiquette>
+                  {t.type === 'remboursement' && <Etiquette>Remboursement</Etiquette>}
+                  {t.type === 'capital_emprunte' && <Etiquette>Capital emprunté</Etiquette>}
+                  {(t.type === 'revenu' || t.type === 'remboursement') && (
+                    <button
+                      className="lien"
+                      disabled={changementTypeId !== null}
+                      onClick={() => void classerCredit(t, t.type === 'revenu' ? 'remboursement' : 'revenu')}
+                    >
+                      {t.type === 'revenu' ? 'Marquer comme remboursement' : 'Reclasser en revenu'}
+                    </button>
+                  )}
                   <button
                     className="etiquette-bouton"
                     onClick={() => void basculerPointage(t)}

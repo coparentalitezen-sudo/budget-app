@@ -29,7 +29,7 @@ export function Parametres() {
 
   const [theme, setTheme] = useTheme();
   const inconnues = inventaireInconnues(config);
-  const { email: courriel, deconnecter, modeLocal } = useSession();
+  const { email: courriel, deconnecter, modeLocal, ouvrirConnexion } = useSession();
 
   const [exportEnCours, setExportEnCours] = useState(false);
   const [erreurExport, setErreurExport] = useState<string | null>(null);
@@ -183,6 +183,9 @@ export function Parametres() {
             Sans compte, vos données restent sur cet appareil. Créez-en un quand vous
             voulez : les saisies déjà faites partiront à la première synchronisation.
           </p>
+        )}
+        {!courriel && supabaseConfigure && modeLocal && (
+          <button className="bouton" type="button" onClick={ouvrirConnexion}>Se connecter à Budget</button>
         )}
         {courriel && (
           <button className="bouton" onClick={() => void deconnecter()}>Se déconnecter</button>

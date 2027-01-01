@@ -29,7 +29,7 @@ export function OperationARenseigner({
   // tri, une transaction créditée n'avait souvent AUCUNE catégorie
   // cohérente à choisir (aucune catégorie de revenu n'existait avant).
   const categoriesProposees = categories.filter((c) =>
-    transaction.type === 'revenu' ? c.nature === 'revenu' : c.nature !== 'revenu',
+    (transaction.type === 'revenu' || transaction.type === 'capital_emprunte') ? c.nature === 'revenu' : c.nature !== 'revenu',
   );
   const [categorieId, setCategorieId] = useState('');
   // Coché par défaut : classer une opération doit enrichir la base de règles
@@ -94,14 +94,14 @@ export function OperationARenseigner({
     <Carte>
       <div className="transaction-principal">
         <span className="transaction-libelle">{libelle || 'Sans libellé'}</span>
-        <span className={`transaction-montant ton-${transaction.type === 'revenu' ? 'positif' : 'neutre'}`}>
-          {transaction.type === 'revenu' ? '+' : '−'} {montant(transaction.montant)}
+        <span className={`transaction-montant ton-${(transaction.type === 'revenu' || transaction.type === 'capital_emprunte') ? 'positif' : 'neutre'}`}>
+          {(transaction.type === 'revenu' || transaction.type === 'capital_emprunte') ? '+' : '−'} {montant(transaction.montant)}
         </span>
       </div>
       <div className="transaction-meta">
         <Etiquette>{dateCourte(transaction.date)}</Etiquette>
-        <Etiquette ton={transaction.type === 'revenu' ? 'ok' : undefined}>
-          {transaction.type === 'revenu' ? 'Revenu' : 'Dépense'}
+        <Etiquette ton={(transaction.type === 'revenu' || transaction.type === 'capital_emprunte') ? 'ok' : undefined}>
+          {(transaction.type === 'revenu' || transaction.type === 'capital_emprunte') ? (transaction.type === 'capital_emprunte' ? 'Capital emprunté' : 'Revenu') : 'Dépense'}
         </Etiquette>
         <Etiquette ton="attente">Non renseigné</Etiquette>
       </div>

@@ -8,6 +8,7 @@ import type { DateISO, Periode } from './periode.ts';
 
 export type TypeTransaction =
   | 'revenu'
+  | 'capital_emprunte'
   | 'depense'
   | 'facture'
   | 'remboursement'

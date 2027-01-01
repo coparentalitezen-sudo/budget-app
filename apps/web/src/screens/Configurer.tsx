@@ -16,13 +16,15 @@ const CRITICITES: (Categorie['criticite'] | 'non_classee')[] = [
   'essentielle', 'semi_essentielle', 'non_essentielle', 'non_classee',
 ];
 
-export function Configurer() {
+type SectionConfiguration = 'categories' | 'enveloppes' | 'recurrents' | 'regles';
+
+export function Configurer({ initiale = 'categories' }: { initiale?: SectionConfiguration }) {
   const { config } = useConfiguration();
   const periode = cycleDe(aujourdhuiISO(), config.reglageCycle);
   const [message, setMessage] = useState<string | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [regles, setRegles] = useState<RegleCategorisation[]>([]);
-  const [section, setSection] = useState<'categories' | 'enveloppes' | 'recurrents' | 'regles'>('categories');
+  const [section, setSection] = useState<SectionConfiguration>(initiale);
 
   useEffect(() => { void chargerRegles().then(setRegles); }, []);
 
