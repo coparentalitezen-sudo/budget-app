@@ -22,6 +22,7 @@ import type { Compte, Transaction, TypeTransaction } from './types.ts';
 function estCreditPourCompteSource(type: TypeTransaction): boolean {
   switch (type) {
     case 'revenu':
+    case 'capital_emprunte':
     case 'remboursement':
     case 'reprise_epargne':
       return true;
@@ -320,7 +321,8 @@ const MARGE_AUTO = 0.15;
  * Cherche, parmi les transactions NON POINTÉES existantes, celle que
  * l'opération importée `operation` reconstitue probablement.
  *
- * Montant, compte et sens (type) doivent correspondre EXACTEMENT — ce sont
+ * Montant, compte et type doivent correspondre, sauf un crédit du relevé
+ * (lu comme revenu) pouvant représenter un remboursement déjà saisi. Ce sont
  * des faits, pas des indices ; seule la date (tolérance de quelques jours,
  * les délais bancaires) et le libellé (similarité textuelle) nourrissent un
  * score de confiance. Un rapprochement n'est automatique que si le
@@ -339,7 +341,8 @@ export function apparierOperationImportee(
     if (t.pointage !== 'unpointed') continue;
     if (t.compteId !== operation.compteId) continue;
     if (t.montant !== operation.montant) continue;
-    if (t.type !== operation.type) continue;
+    if (t.type !== operation.type &&
+        !(operation.type === 'revenu' && (t.type === 'remboursement' || t.type === 'capital_emprunte'))) continue;
 
     const jours = ecartJours(t.date, operation.date);
     if (jours > TOLERANCE_JOURS) continue;

@@ -78,7 +78,7 @@ describe('projeterSoldeTheorique : solde du relevé + non pointées + récurrent
     assert.deepEqual(r.revenusAVenirDetail, [{ nom: 'Salaire', montant: eur(2000) }]);
     assert.deepEqual(
       r.chargesAVenirDetail.sort((a, b) => a.nom.localeCompare(b.nom)),
-      [{ nom: 'Assurance', montant: eur(50) }, { nom: 'Internet', montant: eur(40) }],
+      [{ nom: 'Assurance', montant: eur(50), categorieId: 'cat1' }, { nom: 'Internet', montant: eur(40), categorieId: 'cat1' }],
     );
     assert.deepEqual(r.provisionsAVenirDetail, [{ nom: 'Impôts', montant: eur(100) }]);
   });

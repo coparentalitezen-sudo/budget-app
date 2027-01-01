@@ -20,7 +20,7 @@ import { installerSyncAutomatique, synchroniser } from './db/sync.ts';
 import { receptionnerJustificatifs, televerserJustificatifs } from './db/syncJustificatifs.ts';
 import { genererOperationsRecurrentesEnAttente } from './db/repository.ts';
 import { useOutboxCount } from './state/useDonnees.ts';
-import { Connexion, FournisseurSession, useSession } from './lib/session.tsx';
+import { Connexion, FournisseurSession, Recuperation, useSession } from './lib/session.tsx';
 import { supabaseConfigure } from './lib/supabase.ts';
 import { app, type CleOnglet } from './config/app.config.ts';
 
@@ -35,19 +35,34 @@ const SOUS_PLUS: readonly CleOnglet[] = app.navigation.sousPlus;
 export default function App() {
   return (
     <FournisseurSession>
-      <Application />
+      <AccesBudget />
     </FournisseurSession>
   );
+}
+
+function AccesBudget() {
+  const { userId, pret, modeLocal, recuperation } = useSession();
+  if (supabaseConfigure && (!pret || recuperation || (!userId && !modeLocal))) {
+    return <div className="app">
+      <header className="entete"><h1>{app.identite.nom}</h1><span className="version-tag">{__APP_VERSION__}</span></header>
+      <BandeauMiseAJour />
+      <main className="contenu">
+        {!pret ? <p role="status">Vérification de la session…</p> : recuperation ? <Recuperation /> : <Connexion />}
+      </main>
+    </div>;
+  }
+  return <Application />;
 }
 
 function Application() {
   const [onglet, setOnglet] = useState<Onglet>('accueil');
   const [saisieOuverte, setSaisieOuverte] = useState(false);
+  const [ouvrirRecurrents, setOuvrirRecurrents] = useState(false);
   // Permet d'ouvrir directement la liste « À renseigner » depuis l'accueil.
   const [vueTransactions, setVueTransactions] = useState<'a_renseigner' | undefined>(undefined);
   const [enLigne, setEnLigne] = useState(navigator.onLine);
   const enAttente = useOutboxCount();
-  const { userId, pret, modeLocal } = useSession();
+  const { userId } = useSession();
 
   useEffect(() => {
     const majEtat = () => setEnLigne(navigator.onLine);
@@ -97,21 +112,6 @@ function Application() {
     return () => document.removeEventListener('visibilitychange', declencher);
   }, []);
 
-  // Tant que Supabase n'est pas configuré, l'application reste pleinement
-  // utilisable en local : la connexion n'est exigée que pour synchroniser.
-  // La connexion n'est jamais imposée : l'application fonctionne en local.
-  const connexionRequise = supabaseConfigure && pret && !userId && !modeLocal;
-
-  if (connexionRequise) {
-    return (
-      <div className="app">
-        <header className="entete"><h1>{app.identite.nom}</h1></header>
-        <BandeauMiseAJour />
-        <main className="contenu"><Connexion /></main>
-      </div>
-    );
-  }
-
   return (
     <div className="app">
       <header className="entete">
@@ -132,7 +132,11 @@ function Application() {
               setVueTransactions('a_renseigner');
               setOnglet('transactions');
             }}
-            onNaviguer={(cible) => setOnglet(cible)}
+            onAjouterOperation={() => setSaisieOuverte(true)}
+            onNaviguer={(cible) => {
+              setOuvrirRecurrents(cible === 'recurrents');
+              setOnglet(cible === 'recurrents' ? 'configurer' : cible);
+            }}
           />
         )}
         {onglet === 'transactions' && <Transactions vueInitiale={vueTransactions} />}
@@ -142,11 +146,11 @@ function Application() {
         {onglet === 'provisions' && <Provisions />}
         {onglet === 'import' && <Import />}
         {onglet === 'rapprochement' && <Rapprochement />}
-        {onglet === 'configurer' && <Configurer />}
+        {onglet === 'configurer' && <Configurer initiale={ouvrirRecurrents ? 'recurrents' : 'categories'} />}
         {onglet === 'parametres' && <Parametres />}
         {onglet === 'justificatifs' && features.justificatifs && <Justificatifs />}
         {onglet === 'confidentialite' && features.rgpd && <Confidentialite />}
-        {onglet === 'plus' && <Plus onOuvrir={(cle) => setOnglet(cle as Onglet)} />}
+        {onglet === 'plus' && <Plus onOuvrir={(cle) => { setOuvrirRecurrents(false); setOnglet(cle as Onglet); }} />}
       </main>
 
       <button

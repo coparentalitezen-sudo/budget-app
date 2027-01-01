@@ -1,5 +1,5 @@
 import { somme, round, type Cents } from './money.ts';
-import { jourDuMois, joursRestantsMois, periodeDe, type DateISO } from './periode.ts';
+import { jourDuMois, joursDansMois, joursRestantsMois, periodeDe, type DateISO } from './periode.ts';
 import type { Compte, Configuration, Transaction } from './types.ts';
 import { situationEpargne, synthetiserMois } from './budget.ts';
 import { calculerSoldeTheorique, type SoldeCompte } from './rapprochement.ts';
@@ -7,6 +7,7 @@ import { calculerSoldeTheorique, type SoldeCompte } from './rapprochement.ts';
 export interface LigneRecurrente {
   nom: string;
   montant: Cents;
+  categorieId?: string;
 }
 
 interface RecurrentsAVenir {
@@ -53,23 +54,51 @@ function calculerRecurrentsAVenir(
   const actif = (e: { debut?: string; fin?: string }) =>
     (!e.debut || p >= e.debut) && (!e.fin || p <= e.fin);
 
-  // Revenu sans jour confirmé -> supposé déjà encaissé (prudent).
-  const revenusEchus = config.revenus.filter((r) => actif(r) && r.jour !== null && r.jour > jour);
-  // Charge sans jour confirmé -> supposée encore à décaisser (prudent).
+  const compte = config.comptes.find((c) => c.type === 'courant');
+  const dejaRetenu = new Set<string>();
+  const estDejaSaisi = (type: 'revenu' | 'depense', montant: Cents, dateJour: number | null, categorieId?: string) => {
+    if (!compte || dateJour === null) return false;
+    const jourAttendu = Math.min(dateJour, joursDansMois(p));
+    const candidats = transactions.filter((t) => t.compteId === compte.id &&
+      periodeDe(t.date) === p && (t.type === type || (type === 'depense' && t.type === 'facture')) &&
+      t.montant === montant && (!categorieId || t.categorieId === categorieId) &&
+      Math.abs(jourDuMois(t.date) - jourAttendu) <= 3 &&
+      (t.pointage === 'pointed' || !compte.soldeDate || t.date >= compte.soldeDate) &&
+      !dejaRetenu.has(t.id));
+    if (candidats.length !== 1) return false;
+    dejaRetenu.add(candidats[0]!.id);
+    return true;
+  };
+
+  const revenusEchus = config.revenus.filter((r) =>
+    actif(r) && r.jour !== null && Math.min(r.jour, joursDansMois(p)) > jour &&
+    !estDejaSaisi('revenu', r.montant, r.jour));
+  const moisNumero = Number(p.slice(5, 7));
   const chargesEchues = config.charges.filter(
-    (c) => actif(c) && (c.jour === null || c.jour > jour),
+    (c) => actif(c) && !c.moisExclus?.includes(moisNumero) &&
+      (c.jour === null || Math.min(c.jour, joursDansMois(p)) > jour) &&
+      !estDejaSaisi('depense', c.montant, c.jour, c.categorieId),
   );
   const provisionsEchues = config.provisions.filter(
     (pr) => pr.jourDotation === null || pr.jourDotation > jour,
   );
 
   const revenusAVenirDetail = revenusEchus.map((r) => ({ nom: r.nom, montant: r.montant }));
-  const chargesAVenirDetail = chargesEchues.map((c) => ({ nom: c.nom, montant: c.montant }));
-  const provisionsAVenirDetail = provisionsEchues.map((pr) => ({ nom: pr.nom, montant: pr.dotationMensuelle }));
+  const chargesAVenirDetail = chargesEchues.map((c) => ({ nom: c.nom, montant: c.montant, categorieId: c.categorieId }));
+  const provisionsAVenirDetail = provisionsEchues.flatMap((pr) => {
+    const compte = config.comptes.find((c) => c.type === 'courant');
+    const categories = config.categories.filter((c) => c.nature === 'provision' && c.nom === pr.nom);
+    // Une dotation programmée reste distincte. Sans jour de transfert, des
+    // paiements directs mensuels rapprochés peuvent déjà couvrir cette réserve.
+    const montant = compte && categories.length === 1 && pr.jourDotation === null
+      ? resteProvisionDirecte(pr.dotationMensuelle, categories[0]!.id, compte, transactions, p)
+      : pr.dotationMensuelle;
+    return montant > 0 ? [{ nom: pr.nom, montant }] : [];
+  });
 
   const revenusAVenir = somme(revenusEchus.map((r) => r.montant));
   const chargesAVenir = somme(chargesEchues.map((c) => c.montant));
-  const provisionsAVenir = somme(provisionsEchues.map((pr) => pr.dotationMensuelle));
+  const provisionsAVenir = somme(provisionsAVenirDetail.map((pr) => pr.montant));
 
   const mois = synthetiserMois(config, transactions, p);
   // On projette le versement RÉELLEMENT exécutable, pas l'objectif théorique :
@@ -85,6 +114,54 @@ function calculerRecurrentsAVenir(
     revenusAVenirDetail, chargesAVenirDetail, provisionsAVenirDetail,
     fluxNonDates,
   };
+}
+
+function resteProvisionDirecte(
+  reserve: Cents, categorieId: string, compte: Compte, transactions: Transaction[], p: string,
+): Cents {
+  const moisIndex = (periode: string) => Number(periode.slice(0, 4)) * 12 + Number(periode.slice(5, 7));
+  const mois = moisIndex(p);
+  const paiements = transactions.filter((t) => t.compteId === compte.id && t.categorieId === categorieId &&
+    (t.type === 'depense' || t.type === 'facture') && t.pointage === 'pointed' &&
+    t.montant >= reserve * 0.9 && t.montant <= reserve * 1.1 &&
+    moisIndex(periodeDe(t.date)) >= mois - 3 && moisIndex(periodeDe(t.date)) <= mois);
+  const precedents = paiements.filter((t) => periodeDe(t.date) < p)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  if (new Set(precedents.map((t) => periodeDe(t.date))).size < 2) return reserve;
+  return paiements.some((t) => periodeDe(t.date) === p) ? 0 : precedents[0]!.montant;
+}
+
+interface LigneEnveloppeRestante extends LigneRecurrente {
+  categorieId: string;
+}
+
+function enveloppesRestantes(
+  config: Configuration,
+  transactions: Transaction[],
+  compte: Compte,
+  p: string,
+  chargesAVenir: LigneRecurrente[],
+): LigneEnveloppeRestante[] {
+  const net = new Map<string, Cents>();
+  for (const t of transactions) {
+    if (t.compteId !== compte.id || !t.categorieId || periodeDe(t.date) !== p) continue;
+    // Une ligne ancienne non rapprochée n'est pas considérée comme payée.
+    if (t.pointage !== 'pointed' && compte.soldeDate && t.date < compte.soldeDate) continue;
+    const signe = t.type === 'depense' || t.type === 'facture' ? 1 :
+      t.type === 'remboursement' ? -1 : 0;
+    net.set(t.categorieId, (net.get(t.categorieId) ?? 0) + signe * t.montant);
+  }
+  const dejaPrevu = new Map<string, Cents>();
+  for (const c of chargesAVenir) {
+    if (c.categorieId) dejaPrevu.set(c.categorieId, (dejaPrevu.get(c.categorieId) ?? 0) + c.montant);
+  }
+  return config.budgetVariable.flatMap((e) => {
+    const cat = config.categories.find((c) => c.id === e.categorieId);
+    if (!cat || (cat.nature !== 'variable' && cat.nature !== 'fixe')) return [];
+    const montant = Math.max(0, e.montantPrevu - Math.max(0, net.get(cat.id) ?? 0)
+      - (dejaPrevu.get(cat.id) ?? 0));
+    return montant > 0 ? [{ categorieId: cat.id, nom: cat.nom, montant }] : [];
+  });
 }
 
 export interface ProjectionSolde {
@@ -124,7 +201,8 @@ export function projeterSolde(
   const joursEcoules = jour;
 
   const compteCourant = config.comptes.find((c) => c.type === 'courant');
-  const soldeActuel = compteCourant ? calculerSoldeTheorique(transactions, compteCourant).soldeTheorique : null;
+  const transactionsRetenues = transactions.filter((t) => periodeDe(t.date) <= p);
+  const soldeActuel = compteCourant ? calculerSoldeTheorique(transactionsRetenues, compteCourant).soldeTheorique : null;
 
   const { revenusAVenir, chargesAVenir, provisionsAVenir, epargneAVenir, fluxNonDates } =
     calculerRecurrentsAVenir(config, transactions, aujourdhui);
@@ -132,7 +210,7 @@ export function projeterSolde(
   const mois = synthetiserMois(config, transactions, p);
   const rythme = joursEcoules > 0 ? round(mois.depensesVariables / joursEcoules) : 0;
   const variablesAVenirTendanciel = rythme * jrMois;
-  const variablesAVenirPrudent = Math.max(0, mois.resteADepenser);
+  const prevision = compteCourant ? projeterSoldeTheorique(config, transactions, compteCourant, aujourdhui) : null;
 
   // Sans solde de départ, aucune projection n'est produite : afficher un
   // chiffre calculé sur un solde supposé nul serait trompeur.
@@ -147,7 +225,7 @@ export function projeterSolde(
     chargesAVenir,
     provisionsAVenir,
     epargneAVenir,
-    soldeProjetePrudent: socle === null ? null : socle - variablesAVenirPrudent,
+    soldeProjetePrudent: prevision?.soldeFinMoisPrevu ?? null,
     soldeProjeteTendanciel: socle === null ? null : socle - variablesAVenirTendanciel,
     rythmeQuotidienConstate: rythme,
     fluxNonDates,
@@ -155,6 +233,14 @@ export function projeterSolde(
 }
 
 export interface SoldeTheoriqueProjete extends SoldeCompte {
+  soldeFinMoisPrevu: Cents | null;
+  revenusEncaisses: Cents;
+  depensesPayees: Cents;
+  remboursementsEncaisses: Cents;
+  revenusRestantARecevoir: Cents;
+  depensesRestantAPayer: Cents;
+  enveloppesAVenir: Cents;
+  enveloppesAVenirDetail: LigneEnveloppeRestante[];
   revenusAVenir: Cents;
   chargesAVenir: Cents;
   provisionsAVenir: Cents;
@@ -174,9 +260,8 @@ export interface SoldeTheoriqueProjete extends SoldeCompte {
  *
  *   solde du relevé + opérations non pointées + récurrentes à venir.
  *
- * Volontairement UNE seule valeur, pas deux hypothèses : le prochain relevé
- * importé révèle de lui-même l'écart via le rapprochement bancaire, aucun
- * besoin d'un second chiffre « prudent »/« tendanciel » ici.
+ * Le prévisionnel de fin de mois est distinct : il déduit le reste des
+ * enveloppes, en complément des charges déjà incluses dans le solde théorique.
  */
 export function projeterSoldeTheorique(
   config: Configuration,
@@ -184,16 +269,37 @@ export function projeterSoldeTheorique(
   compte: Compte,
   aujourdhui: DateISO,
 ): SoldeTheoriqueProjete {
-  const base = calculerSoldeTheorique(transactions, compte);
+  const periode = periodeDe(aujourdhui);
+  const transactionsRetenues = transactions.filter((t) => periodeDe(t.date) <= periode);
+  const base = calculerSoldeTheorique(transactionsRetenues, compte);
+  const operationsConfirmees = transactionsRetenues.filter((t) =>
+    t.compteId === compte.id && periodeDe(t.date) === periode && t.pointage === 'pointed' && t.date <= aujourdhui);
+  const aVenirSaisies = base.operationsNonPointees.map((l) => l.transaction).filter((t) =>
+    t.compteId === compte.id && periodeDe(t.date) === periode && t.date > aujourdhui);
+  const revenus = (ops: Transaction[]) => somme(ops.filter((t) => t.type === 'revenu').map((t) => t.montant));
+  const depenses = (ops: Transaction[]) =>
+    somme(ops.filter((t) => t.type === 'depense' || t.type === 'facture').map((t) => t.montant));
+
   const recurrents = calculerRecurrentsAVenir(config, transactions, aujourdhui);
   const { revenusAVenir, chargesAVenir, provisionsAVenir, epargneAVenir } = recurrents;
 
+  const soldeTheorique = base.soldeTheorique === null ? null
+    : base.soldeTheorique + revenusAVenir - chargesAVenir - provisionsAVenir - epargneAVenir;
+  const enveloppesAVenirDetail = enveloppesRestantes(
+    config, transactions, compte, periodeDe(aujourdhui), recurrents.chargesAVenirDetail,
+  );
+  const enveloppesAVenir = somme(enveloppesAVenirDetail.map((e) => e.montant));
   return {
     ...base,
     ...recurrents,
-    soldeTheorique:
-      base.soldeTheorique === null
-        ? null
-        : base.soldeTheorique + revenusAVenir - chargesAVenir - provisionsAVenir - epargneAVenir,
+    soldeTheorique,
+    revenusEncaisses: revenus(operationsConfirmees),
+    depensesPayees: depenses(operationsConfirmees),
+    remboursementsEncaisses: somme(operationsConfirmees.filter((t) => t.type === 'remboursement').map((t) => t.montant)),
+    revenusRestantARecevoir: revenusAVenir + revenus(aVenirSaisies),
+    depensesRestantAPayer: chargesAVenir + enveloppesAVenir + depenses(aVenirSaisies),
+    soldeFinMoisPrevu: soldeTheorique === null ? null : soldeTheorique - enveloppesAVenir,
+    enveloppesAVenir,
+    enveloppesAVenirDetail,
   };
 }

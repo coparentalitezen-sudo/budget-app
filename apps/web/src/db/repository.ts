@@ -1,6 +1,5 @@
 import { obtenirSupabase } from '../lib/supabase.ts';
 import { db, ecrireMeta, enregistrerTransaction, lireMeta } from './dexie.ts';
-import { foyer2026 } from '@budget/core/src/fixtures/foyer2026.ts';
 import { operationsRecurrentesAGenerer } from '@budget/core/src/recurrence.ts';
 import type {
   Categorie, ChargeRecurrente, Compte, Configuration, Credit,
@@ -65,6 +64,8 @@ function versConfiguration(d: {
     nom: r.name as string,
     montant: requis(r.amount_cents),
     jour: r.day_of_month === null ? null : Number(r.day_of_month),
+    debut: r.starts_on ? (r.starts_on as string).slice(0, 7) : undefined,
+    fin: r.ends_on ? (r.ends_on as string).slice(0, 7) : undefined,
   }));
 
   const charges: ChargeRecurrente[] = d.charges.map((c) => ({
@@ -164,6 +165,24 @@ function versConfiguration(d: {
   };
 }
 
+/** Lecture isolée d’un autre mois, sans remplacer le cache du mois courant. */
+export async function lireEnveloppesMensuelles(periode: string): Promise<LigneBudget[] | null> {
+  const supabase = await obtenirSupabase();
+  if (!supabase || !navigator.onLine) return null;
+  const { data: session, error: erreurSession } = await supabase.auth.getSession();
+  const userId = session.session?.user.id;
+  if (erreurSession || !userId) return null;
+  const [annee, mois] = periode.split('-').map(Number);
+  const { data: cible, error: erreurPeriode } = await supabase.from('budget_periods')
+    .select('id').eq('user_id', userId).eq('year', annee).eq('month', mois).maybeSingle();
+  if (erreurPeriode) return null;
+  if (!cible) return [];
+  const { data, error } = await supabase.from('budgets')
+    .select('category_id, planned_cents').eq('user_id', userId).eq('period_id', cible.id);
+  if (error || !data) return null;
+  return data.map((b) => ({ categorieId: b.category_id as string, montantPrevu: requis(b.planned_cents) }));
+}
+
 /** Configuration en cache local. Disponible hors ligne dès le second lancement. */
 export async function configurationLocale(): Promise<Configuration | null> {
   return lireMeta<Configuration | null>(CLE_CACHE, null);
@@ -232,11 +251,24 @@ export async function chargerConfiguration(periode: string): Promise<Configurati
 }
 
 /**
- * Configuration de repli utilisée tant qu'aucune donnée distante n'a été
- * chargée : la fixture validée du moteur. Elle porte les vraies valeurs
- * budgétaires du foyer, y compris tous les `null` des données inconnues.
+ * Repli d'affichage neutre avant la lecture du cache ou de Supabase.
+ * Ce repli n'est pas persisté et ne contient aucune donnée de foyer.
  */
-export const configurationParDefaut = foyer2026;
+export const configurationParDefaut: Configuration = {
+  comptes: [],
+  categories: [],
+  revenus: [],
+  charges: [],
+  provisions: [],
+  echeancesExceptionnelles: [],
+  objectifsEpargne: [],
+  credits: [],
+  budgetVariable: [],
+  reglageEpargne: { objectif: 0, plafondsManuels: [] },
+  reglageFondUrgence: { mode: 'revenus', nombreDeMois: 3 },
+  reglageTresorerie: { seuilSecurite: 0 },
+  parametresAConfirmer: [],
+};
 
 /**
  * Met à jour le SOLDE RÉEL d'un compte, localement puis à distance —

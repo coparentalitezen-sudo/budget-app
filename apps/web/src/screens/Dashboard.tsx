@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { depensesVariablesParJour, synthetiserMois, synthetiserSemaine } from '@budget/core/src/budget.ts';
+import { fluxBudgetPointes } from '@budget/core/src/flux-budget-pointes.ts';
 import { situationVirement } from '@budget/core/src/tresorerie.ts';
 import { projeterSoldeTheorique } from '@budget/core/src/projection.ts';
 import { echeancesDejaPassees } from '@budget/core/src/recurrence.ts';
 import { genererAlertes } from '@budget/core/src/alertes.ts';
 import { periodeDe } from '@budget/core/src/periode.ts';
+import { TresorerieQuotidienne } from '../components/TresorerieQuotidienne.tsx';
 import { Anneau, type PartAnneau } from '../components/Anneau.tsx';
 import {
   AnneauRestant, BarreRepartition, Calendrier, FluxArgent, LigneEnveloppe, type NoeudFlux,
@@ -20,7 +22,7 @@ import {
 import { useConfiguration, useTransactions } from '../state/useDonnees.ts';
 import { estARenseigner } from './Transactions.tsx';
 
-type CibleNavigation = 'budget' | 'epargne' | 'configurer';
+type CibleNavigation = 'budget' | 'epargne' | 'configurer' | 'recurrents' | 'parametres';
 
 /**
  * Tableau de bord.
@@ -33,9 +35,11 @@ type CibleNavigation = 'budget' | 'epargne' | 'configurer';
  */
 export function Dashboard({
   onOuvrirARenseigner,
+  onAjouterOperation,
   onNaviguer,
 }: {
   onOuvrirARenseigner?: () => void;
+  onAjouterOperation?: () => void;
   onNaviguer?: (cible: CibleNavigation) => void;
 } = {}) {
   const { config } = useConfiguration();
@@ -124,27 +128,22 @@ export function Dashboard({
   /* --- Calendrier : dépenses variables jour par jour, issues du moteur --- */
   const joursDepenses = depensesVariablesParJour(config, transactions, periode);
 
-  /* --- Où part l'argent : les postes de `mois`, sans aucun recalcul.
-   * La capacité d'épargne EST ce que laissent revenus − charges − provisions
-   * − enveloppes (`capaciteEpargne` dans le moteur) ; négative, elle n'est
-   * pas dessinée mais annoncée. --- */
-  const capacite = epargne.capaciteEpargneBudgetaire;
+  const fluxReels = fluxBudgetPointes(config, transactions, periode, aujourdhui);
   const groupesFlux: NoeudFlux[] = [
-    { cle: 'fixes', nom: 'Charges fixes', montant: mois.chargesFixes, couleur: '#9a7b52' },
-    { cle: 'provisions', nom: 'Provisions', montant: mois.provisions, couleur: '#5d7fa8' },
+    { cle: 'fixes', nom: 'Charges fixes payées', montant: fluxReels.charges, couleur: '#9a7b52' },
+    { cle: 'provisions', nom: 'Provisions réelles', montant: fluxReels.provisions, couleur: '#5d7fa8' },
     {
       cle: 'enveloppes',
       nom: 'Vie courante',
-      montant: mois.budgetVariable,
+      montant: fluxReels.depenses,
       couleur: '#c9a23c',
-      enfants: [...mois.categories]
-        .filter((c) => c.prevu > 0)
-        .sort((a, b) => b.prevu - a.prevu)
-        .map((c) => ({ cle: c.categorieId, nom: c.nom, montant: c.prevu, couleur: styleDe(c.categorieId).couleur })),
+      enfants: [...fluxReels.vieCourante]
+        .sort((a,b)=>b[1]-a[1])
+        .map(([cle,montant])=>({cle,nom:nomDe(cle),montant,couleur:styleDe(cle).couleur})),
     },
-    { cle: 'epargne', nom: 'Épargne', montant: Math.max(0, capacite), couleur: '#8a6fd9' },
+    { cle: 'epargne', nom: 'Vers l’épargne', montant: fluxReels.versements, couleur: '#8a6fd9' },
   ];
-  const totalFlux = groupesFlux.reduce((s, g) => s + g.montant, 0);
+  const totalFlux = fluxReels.totalSorties;
 
   /* --- Anneau du reste à dépenser : la part de l'enveloppe du mois
    * consommée par chaque catégorie, dans sa couleur. Ce qui n'est rattaché à
@@ -208,6 +207,9 @@ export function Dashboard({
         </div>
       </section>
 
+      <TresorerieQuotidienne config={config} transactions={transactions} aujourdhui={aujourdhui}
+        onActualiser={aller('parametres')} />
+
       {/* 1bis. Solde réel (relevé) / solde théorique (relevé + non pointé) */}
       {soldeCompte && soldeCompte.soldeReel !== null && (
         <section className="carte carte-soldes">
@@ -219,8 +221,12 @@ export function Dashboard({
             )}
           </div>
           <div className="solde-bloc solde-bloc-theorique">
-            <span className="solde-libelle">Solde théorique</span>
-            <Valeur texte={montant(soldeCompte.soldeTheorique)} taille="grande" />
+            <span className="solde-libelle">Prévision fin de mois</span>
+            <Valeur texte={montant(soldeCompte.soldeFinMoisPrevu)} taille="grande" />
+            <span className="solde-detail">Avant les dépenses d’enveloppe : {montant(soldeCompte.soldeTheorique)}</span>
+            {soldeCompte.enveloppesAVenir > 0 && (
+              <span className="solde-detail">Enveloppes restant à dépenser : {montant(soldeCompte.enveloppesAVenir)}</span>
+            )}
             <span className="solde-detail">
               {soldeCompte.operationsNonPointees.length === 0
                 ? 'Aucune opération non pointée'
@@ -248,12 +254,37 @@ export function Dashboard({
         </section>
       )}
 
+      {soldeCompte && (
+        <Carte titre="Suivi du mois · Réel et à venir">
+          <p className="detail-solde-soustitre">Confirmé sur le relevé</p>
+          <Ligne libelle="Revenus encaissés" valeur={montant(soldeCompte.revenusEncaisses)} ton="positif" />
+          <Ligne libelle="Dépenses payées" valeur={montant(soldeCompte.depensesPayees)} />
+          {soldeCompte.remboursementsEncaisses > 0 && (
+            <Ligne libelle="Remboursements reçus" valeur={montant(soldeCompte.remboursementsEncaisses)} ton="positif" />
+          )}
+          <p className="detail-solde-soustitre">Attendu d’ici la fin du mois</p>
+          <Ligne libelle="Revenus à recevoir" valeur={montant(soldeCompte.revenusRestantARecevoir)} ton="positif" />
+          <Ligne libelle="Dépenses à payer" valeur={montant(soldeCompte.depensesRestantAPayer)} />
+          {soldeCompte.provisionsAVenir > 0 && (
+            <Ligne libelle="Réserves pour frais à venir" valeur={montant(soldeCompte.provisionsAVenir)} />
+          )}
+          {soldeCompte.epargneAVenir > 0 && (
+            <Ligne libelle="Épargne prévue" valeur={montant(soldeCompte.epargneAVenir)} />
+          )}
+          <p className="note">Pour une opération ponctuelle à venir, saisis sa date prévue. Elle ne sera pas considérée comme encaissée ou payée avant le rapprochement avec un relevé.</p>
+          <div className="filtres">
+            <button type="button" className="bascule-item" onClick={onAjouterOperation}>Saisir une opération</button>
+            <button type="button" className="bascule-item" onClick={aller('recurrents')}>Gérer les récurrents</button>
+          </div>
+        </Carte>
+      )}
+
       {soldeCompte && detailSoldeOuvert && (
-        <Carte titre="Détail du solde théorique">
+        <Carte titre="Détail de la prévision de fin de mois">
           <p className="note">
             Tout ce qui compte dans le calcul : les échéances récurrentes déjà
             atteintes ce mois-ci, les opérations saisies mais pas encore retrouvées
-            sur un relevé, puis ce qui reste encore à venir.
+            sur un relevé, les prochaines échéances et le reste des enveloppes.
           </p>
 
           {echeancesPassees.length > 0 && (
@@ -344,9 +375,19 @@ export function Dashboard({
             </>
           )}
 
+          {soldeCompte.enveloppesAVenirDetail.length > 0 && (
+            <>
+              <p className="detail-solde-soustitre">Dépenses budgétées restant à couvrir</p>
+              <p className="note">Montants estimés d’après tes enveloppes. Les dépenses déjà enregistrées et les charges listées ci-dessus ne sont pas déduites deux fois.</p>
+              {soldeCompte.enveloppesAVenirDetail.map((e) => (
+                <Ligne key={e.categorieId} libelle={e.nom} valeur={montantSigne(-e.montant)} />
+              ))}
+            </>
+          )}
+
           {soldeCompte.fluxNonDates.length > 0 && (
             <p className="note">
-              Jour non confirmé, donc non compté ici : {soldeCompte.fluxNonDates.join(', ')}.
+              Jour non confirmé (les dépenses sont réservées, pas les revenus) : {soldeCompte.fluxNonDates.join(', ')}.
             </p>
           )}
         </Carte>
@@ -359,6 +400,12 @@ export function Dashboard({
           <span className="kpi-libelle">Revenus</span>
           <span className="kpi-valeur">{montant(mois.revenus.total)}</span>
           <span className="kpi-appui">{mois.revenus.base === 'prevu' ? 'prévus' : 'perçus'}</span>
+          {mois.capitalEmprunte > 0 && (
+            <span className="kpi-appui">Capital emprunté : {montant(mois.capitalEmprunte)}</span>
+          )}
+          {mois.remboursements > 0 && (
+            <span className="kpi-appui">Remboursements séparés : {montant(mois.remboursements)}</span>
+          )}
         </div>
         <div className="kpi">
           <IconeBadge emoji="🛍️" couleur={COULEUR_DEPENSES} />
@@ -368,9 +415,9 @@ export function Dashboard({
         </div>
         <div className="kpi">
           <IconeBadge emoji="🐷" couleur={COULEUR_EPARGNE} />
-          <span className="kpi-libelle">Épargne</span>
-          <span className={`kpi-valeur${capacite < 0 ? ' ton-negatif' : ''}`}>{montant(capacite)}</span>
-          <span className="kpi-appui">capacité</span>
+          <span className="kpi-libelle">Épargne nette</span>
+          <span className={`kpi-valeur${fluxReels.epargneNette < 0 ? ' ton-negatif' : ''}`}>{montant(fluxReels.nombre ? fluxReels.epargneNette : null)}</span>
+          <span className="kpi-appui">pointée ce mois</span>
         </div>
       </div>
 
@@ -413,8 +460,11 @@ export function Dashboard({
 
       {/* 5. Où part l'argent */}
       <Carte titre="Où part votre argent">
-        <p className="anneau-entete-total">{montant(mois.revenusPrevus)}</p>
-        <p className="anneau-entete-sous">de revenus prévus ce mois-ci</p>
+        <p className="anneau-entete-total">{montant(fluxReels.nombre ? totalFlux : null)}</p>
+        <p className="anneau-entete-sous">de sorties pointées ce mois-ci</p>
+        <Ligne libelle="Revenus encaissés" valeur={montant(fluxReels.nombre ? fluxReels.revenus : null)} />
+        <Ligne libelle="Épargne nette (versements moins retraits)" valeur={montant(fluxReels.nombre ? fluxReels.epargneNette : null)}
+          ton={fluxReels.epargneNette<0?'negatif':undefined} />
         <BarreRepartition
           parts={groupesFlux.map((g) => ({
             cle: g.cle,
@@ -432,13 +482,10 @@ export function Dashboard({
             </li>
           ))}
         </ul>
-        <FluxArgent groupes={groupesFlux} />
-        {capacite < 0 && (
-          <p className="note note-attention">
-            Les postes prévus dépassent les revenus de {montant(-capacite)} : aucune épargne
-            n’est dégagée ce mois-ci.
-          </p>
-        )}
+        {totalFlux>0 && <FluxArgent groupes={groupesFlux} />}
+        <p className="note">{fluxReels.nombre
+          ? 'Montants rapprochés avec un relevé. Les prévisions ne sont pas incluses.'
+          : 'Aucune opération rapprochée pour ce mois.'}</p>
       </Carte>
 
       {/* 6. Revenus et objectif d'épargne, côte à côte */}

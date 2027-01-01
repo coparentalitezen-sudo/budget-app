@@ -1,14 +1,16 @@
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { synthetiserMois, synthetiserSemaine } from '@budget/core/src/budget.ts';
 import { categoriesDuMois, comparerLignes } from '@budget/core/src/comparaison.ts';
 import { ajouterMois, periodeDe } from '@budget/core/src/periode.ts';
-import type { Configuration, Transaction } from '@budget/core/src/types.ts';
+import type { Configuration, LigneBudget, Transaction } from '@budget/core/src/types.ts';
 import { Carte, Ligne, Valeur, Vide } from '../components/ui.tsx';
 import { LigneEnveloppe } from '../components/Graphiques.tsx';
 import { styleCategorie } from '../lib/categories.ts';
 import { aujourdhuiISO, montant, montantSigne, moisLong } from '../lib/format.ts';
 import { useConfiguration, useTransactions } from '../state/useDonnees.ts';
+import { AjusterEnveloppes } from '../components/AjusterEnveloppes.tsx';
+import { lireEnveloppesMensuelles } from '../db/repository.ts';
 
 export function Budget() {
   const { config } = useConfiguration();
@@ -17,15 +19,27 @@ export function Budget() {
   const aujourdhui = aujourdhuiISO();
   const periodeCourante = periodeDe(aujourdhui);
 
-  // Décalage en mois par rapport au mois courant : 0 = ce mois-ci, -1 = le
-  // mois dernier... Partagé entre les vues « Mensuel » et « Comparaison »
-  // pour naviguer une seule fois. Plafonné à 0 : voir le futur n'a pas de
-  // sens ici, aucune transaction ne peut encore y exister.
   const [decalage, setDecalage] = useState(0);
+  const [lecture, setLecture] = useState<{ periode: string; lignes: LigneBudget[] | null }>();
   const periode = ajouterMois(periodeCourante, decalage);
+  const limiteFuture = vue === 'comparaison' ? 0 : 12;
   const estMoisCourant = decalage === 0;
+  const chargerAutreMois = vue === 'mois' && !estMoisCourant;
 
-  const mois = synthetiserMois(config, transactions, periode);
+  useEffect(() => {
+    if (!chargerAutreMois) return;
+    let active = true;
+    setLecture(undefined);
+    void lireEnveloppesMensuelles(periode)
+      .then((lignes) => { if (active) setLecture({ periode, lignes }); })
+      .catch(() => { if (active) setLecture({ periode, lignes: null }); });
+    return () => { active = false; };
+  }, [chargerAutreMois, periode]);
+
+  const lignesDuMois = lecture?.periode === periode ? lecture.lignes : undefined;
+  const configMensuelle = estMoisCourant ? config : { ...config, budgetVariable: lignesDuMois ?? [] };
+  const mois = synthetiserMois(configMensuelle, transactions, periode);
+  const enveloppesDisponibles = estMoisCourant || Array.isArray(lignesDuMois);
   const semaine = synthetiserSemaine(config, transactions, aujourdhui);
 
   const naviguer = (
@@ -40,8 +54,8 @@ export function Budget() {
       <span className="navigateur-libelle">{moisLong(periode)}</span>
       <button
         className="navigateur-fleche"
-        onClick={() => setDecalage((d) => Math.min(0, d + 1))}
-        disabled={estMoisCourant}
+        onClick={() => setDecalage((d) => Math.min(limiteFuture, d + 1))}
+        disabled={decalage >= limiteFuture}
         aria-label="Mois suivant"
       >
         ›
@@ -63,7 +77,7 @@ export function Budget() {
         <button className={vue === 'semaine' ? 'actif' : ''} onClick={() => setVue('semaine')}>
           Hebdomadaire
         </button>
-        <button className={vue === 'comparaison' ? 'actif' : ''} onClick={() => setVue('comparaison')}>
+        <button className={vue === 'comparaison' ? 'actif' : ''} onClick={() => { setDecalage((d) => Math.min(0, d)); setVue('comparaison'); }}>
           Comparaison
         </button>
       </div>
@@ -90,17 +104,30 @@ export function Budget() {
             <Ligne libelle="Revenus prévus" valeur={montant(mois.revenusPrevus)} />
             <Ligne libelle="Charges fixes" valeur={montant(mois.chargesFixes)} />
             <Ligne libelle="Dotations provisions" valeur={montant(mois.provisions)} />
-            <Ligne libelle="Enveloppes variables" valeur={montant(mois.budgetVariable)} />
+            <Ligne libelle="Enveloppes variables" valeur={enveloppesDisponibles ? montant(mois.budgetVariable) : 'Non disponibles'} />
             <Ligne libelle="Dépensé" valeur={montant(mois.depensesVariables)} />
             <Ligne
               libelle="Reste à dépenser"
-              valeur={montant(mois.resteADepenser)}
+              valeur={enveloppesDisponibles ? montant(mois.resteADepenser) : 'Non disponible'}
               ton={mois.resteADepenser >= 0 ? 'positif' : 'negatif'}
             />
           </Carte>
 
+          {enveloppesDisponibles && periode >= periodeCourante && (
+            <AjusterEnveloppes key={periode} config={configMensuelle} transactions={transactions}
+              periode={periode} aujourdhui={aujourdhui} onEnregistre={(lignes) => {
+                if (estMoisCourant) return;
+                setLecture((avant) => {
+                  if (avant?.periode !== periode) return avant;
+                  const modifies = new Set(lignes.map((l) => l.categorieId));
+                  return { periode, lignes: [...(avant.lignes ?? []).filter((l)=>!modifies.has(l.categorieId)), ...lignes] };
+                });
+              }} />
+          )}
+
           <Carte titre="Enveloppes">
-            {mois.categories.length === 0 && <Vide message="Aucune enveloppe configurée." />}
+            {enveloppesDisponibles && mois.categories.length === 0 && <Vide message="Aucune enveloppe configurée pour ce mois." />}
+            {!enveloppesDisponibles && <Vide message={lignesDuMois === null ? 'Enveloppes de ce mois indisponibles. Vérifiez la connexion à Budget.' : 'Chargement des enveloppes de ce mois…'} />}
             {mois.categories.map((c) => (
               <div key={c.categorieId} className="enveloppe-bloc">
                 <LigneEnveloppe

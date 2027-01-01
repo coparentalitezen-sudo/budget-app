@@ -229,7 +229,7 @@ export function Calendrier({
           {operationsDuJour.length === 0 && <p className="note">Aucune opération ce jour-là.</p>}
           {operationsDuJour.map((t) => {
             const style = t.categorieId ? styleDe(t.categorieId) : null;
-            const entree = t.type === 'revenu' || t.type === 'remboursement' || t.type === 'reprise_epargne';
+            const entree = t.type === 'capital_emprunte' || t.type === 'revenu' || t.type === 'remboursement' || t.type === 'reprise_epargne';
             return (
               <div key={t.id} className="calendrier-operation">
                 <span
@@ -282,7 +282,7 @@ function bande(x1: number, y1: number, x2: number, y2: number, h: number): strin
 const tronquer = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 /**
- * Diagramme de flux (type Sankey) : revenus → grands postes → détail.
+ * Diagramme de flux : sorties pointées → grands postes → détail.
  * Épaisseurs proportionnelles aux montants ; seules les positions
  * verticales sont espacées pour garder chaque libellé lisible.
  */
@@ -318,7 +318,7 @@ export function FluxArgent({ groupes }: { groupes: NoeudFlux[] }) {
   const hauteur = Math.max(yDetail, yGauche) + 2;
 
   return (
-    <svg className="flux" viewBox={`0 0 ${LARGEUR} ${hauteur}`} role="img" aria-label="Répartition des revenus du mois">
+    <svg className="flux" viewBox={`0 0 ${LARGEUR} ${hauteur}`} role="img" aria-label="Répartition des sorties pointées du mois">
       {blocs.map((b) => (
         <g key={b.cle}>
           <path d={bande(NOEUD, b.yEntree, X_GROUPES, b.y, b.h)} style={{ fill: b.couleur }} className="flux-lien" />
