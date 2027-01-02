@@ -1,18 +1,25 @@
-import { projeterTousLesObjectifs, repartitionObjectif, repartitionDuMois } from '@budget/core/src/epargne.ts';
-import { cibleFondUrgence, depensesEssentielles } from '@budget/core/src/fondUrgence.ts';
+import { useState } from 'react';
+import { repartitionObjectif, repartitionDuMois } from '@budget/core/src/epargne.ts';
+import { cibleFondUrgence, depensesEssentielles, resoudreObjectifs } from '@budget/core/src/fondUrgence.ts';
 import { situationEpargne } from '@budget/core/src/budget.ts';
 import { cycleDe } from '@budget/core/src/cycle.ts';
+import { faisabiliteProjets } from '@budget/core/src/projets.ts';
+import { CarteProjet, FormulaireProjet } from '../components/ProjetEpargne.tsx';
 import { Carte, Ligne, Valeur } from '../components/ui.tsx';
-import { montant, pourcent } from '../lib/format.ts';
+import { montant } from '../lib/format.ts';
 import { useAujourdhui } from '../state/useAujourdhui.ts';
 import { useConfiguration } from '../state/useDonnees.ts';
 
 export function Epargne() {
   const { config } = useConfiguration();
-  const periode = cycleDe(useAujourdhui(), config.reglageCycle);
+  const aujourdhui = useAujourdhui();
+  const periode = cycleDe(aujourdhui, config.reglageCycle);
+  /** Projet en cours d'édition : son identifiant, ou « nouveau ». */
+  const [edition, setEdition] = useState<string | null>(null);
 
   const epargne = situationEpargne(config, periode);
-  const objectifs = projeterTousLesObjectifs(config, periode);
+  const objectifs = resoudreObjectifs(config, periode);
+  const faisabilite = faisabiliteProjets(config, periode);
   const cible = cibleFondUrgence(config, periode);
   const essentielles = depensesEssentielles(
     config,
@@ -26,6 +33,49 @@ export function Epargne() {
 
   return (
     <div className="ecran">
+      {edition ? (
+        <FormulaireProjet
+          key={edition}
+          config={config}
+          periode={periode}
+          aujourdhui={aujourdhui}
+          objectif={config.objectifsEpargne.find((o) => o.id === edition)}
+          onFerme={() => setEdition(null)}
+        />
+      ) : (
+        <Carte titre="Mes projets d’épargne">
+          <p className="note">
+            Fixez une somme à atteindre et ce que vous mettez de côté chaque mois :
+            l’application calcule la date. Notez ensuite chaque virement avec « + Ajouter ».
+          </p>
+          <Ligne libelle="Prévu par mois, tous projets" valeur={montant(faisabilite.total)} />
+          {faisabilite.manque > 0 && (
+            <p className="note note-attention">
+              Votre budget dégage {montant(Math.max(0, faisabilite.capacite))} dans ce cycle : il manque{' '}
+              {montant(faisabilite.manque)} pour tout verser.
+            </p>
+          )}
+          {epargne.plafondManuel !== null && epargne.plafondManuel < faisabilite.total && (
+            <p className="note">
+              Versement limité à {montant(epargne.plafondManuel)} pour ce cycle : les dates en tiennent compte.
+            </p>
+          )}
+          <button className="bouton bouton-principal" onClick={() => setEdition('nouveau')}>+ Créer un projet</button>
+        </Carte>
+      )}
+
+      {objectifs.map((o, i) => (
+        <CarteProjet
+          key={o.id}
+          config={config}
+          objectif={o}
+          periode={periode}
+          aujourdhui={aujourdhui}
+          teinte={i}
+          onModifier={() => { setEdition(o.id); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+        />
+      ))}
+
       <Carte titre="Objectif mensuel">
         <Valeur texte={montant(epargne.objectifEpargne)} taille="grande" />
         <Ligne libelle="Capacité budgétaire" valeur={montant(epargne.capaciteEpargneBudgetaire)} />
@@ -50,36 +100,6 @@ export function Epargne() {
           </div>
         </div>
       </Carte>
-
-      {objectifs.map((o, i) => (
-        <section key={o.objectifId} className={`carte-objectif objectif-teinte-${i % 3}`}>
-          <p className="objectif-nom">{o.nom}</p>
-          <p className="objectif-cible">{montant(o.objectifTotal)}</p>
-          <p className="objectif-date">
-            {o.dateAtteinte ? `Atteinte estimée : ${o.dateAtteinte}` : 'Date d’atteinte inconnue'}
-          </p>
-          {o.progression !== null ? (
-            <>
-              <p className="objectif-pourcent">{pourcent(o.progression)}</p>
-              <div className="objectif-barre" role="progressbar" aria-valuenow={Math.round(o.progression * 100)}>
-                <span style={{ width: `${Math.min(100, Math.max(0, o.progression * 100))}%` }} />
-              </div>
-            </>
-          ) : (
-            <p className="objectif-note">Solde inconnu : aucune progression ne peut être affichée. Renseignez-le dans Réglages.</p>
-          )}
-          <div className="objectif-tuiles">
-            <div>
-              <span>Épargné</span>
-              <strong>{montant(o.montantActuel)}</strong>
-            </div>
-            <div>
-              <span>Restant</span>
-              <strong>{montant(o.restantAConstituer)}</strong>
-            </div>
-          </div>
-        </section>
-      ))}
 
       <Carte titre="Calcul de la cible du fonds d’urgence">
         <p className="note">{cible.explication}</p>

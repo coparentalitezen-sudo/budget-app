@@ -636,5 +636,13 @@ body {
   border-radius: 14px; background: rgba(255, 255, 255, 0.16); backdrop-filter: blur(6px);
 }
 .objectif-tuiles span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.85; }
+.objectif-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.objectif-actions .champ { flex: 1 1 100%; }
+.objectif-actions button {
+  flex: 1; min-height: 42px; padding: 8px 12px; border-radius: 10px; font: inherit; font-size: 14px; font-weight: 600;
+  color: #fff; background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(255, 255, 255, 0.35); cursor: pointer;
+}
+.objectif-actions button:disabled { opacity: 0.6; }
+.objectif-erreur { margin-top: 10px !important; padding: 8px 10px; border-radius: 8px; background: rgba(0, 0, 0, 0.45); font-size: 13px; }
 .objectif-tuiles strong { font-size: 18px; font-variant-numeric: tabular-nums; }
 .pastille-neutre { background: var(--surface-haute); color: var(--texte-doux); font-weight: 700; }

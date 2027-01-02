@@ -5,7 +5,7 @@ import { bornesCycle, cycleDe, type ReglageCycle } from '@budget/core/src/cycle.
 import { periodeDe } from '@budget/core/src/periode.ts';
 import { aujourdhuiISO } from '../lib/format.ts';
 import type { RegleCategorisation } from '../import/regles.ts';
-import type { Categorie, ChargeRecurrente, LigneBudget, NatureCategorie, RevenuRecurrent } from '@budget/core/src/types.ts';
+import type { ObjectifEpargne, Categorie, ChargeRecurrente, LigneBudget, NatureCategorie, RevenuRecurrent } from '@budget/core/src/types.ts';
 
 /**
  * Écritures de configuration : catégories, enveloppes, activation des
@@ -27,6 +27,97 @@ async function client() {
   const supabase = await obtenirSupabase();
   if (!supabase || !navigator.onLine) throw new HorsLigne();
   return supabase;
+}
+
+/* ------------------------------------------------------------------ */
+/* Projets d'épargne                                                   */
+/* ------------------------------------------------------------------ */
+
+async function sessionEpargne() {
+  const supabase = await client();
+  const { data: session } = await supabase.auth.getSession();
+  const userId = session.session?.user.id;
+  if (!userId) throw new Error('Session absente.');
+  return { supabase, userId };
+}
+
+/**
+ * L'objectif mensuel global est la SOMME des versements prévus : sans cela,
+ * un projet de plus ne ferait que diluer les autres.
+ */
+async function recalculerObjectifMensuel({ supabase, userId }: Awaited<ReturnType<typeof sessionEpargne>>) {
+  const { data, error } = await supabase.from('savings_goals')
+    .select('monthly_target_cents').eq('user_id', userId).is('deleted_at', null);
+  if (error) throw new Error(error.message);
+  const total = (data as { monthly_target_cents: number }[]).reduce((s, o) => s + Number(o.monthly_target_cents), 0);
+  const { error: e } = await supabase.from('users').update({ savings_target_cents: total }).eq('id', userId);
+  if (e) throw new Error(e.message);
+  await chargerConfiguration(aujourdhuiISO());
+}
+
+export async function enregistrerProjet(projet: {
+  id?: string;
+  nom: string;
+  type: ObjectifEpargne['type'];
+  objectifTotal: number | null;
+  montantActuel: number | null;
+  versementMensuel: number;
+  priorite: number;
+}): Promise<void> {
+  const s = await sessionEpargne();
+  const { error } = await s.supabase.from('savings_goals').upsert({
+    id: projet.id ?? crypto.randomUUID(),
+    user_id: s.userId,
+    name: projet.nom,
+    type: projet.type,
+    // La cible du fonds d'urgence est calculée, jamais figée ici.
+    target_cents: projet.type === 'urgence' ? null : projet.objectifTotal,
+    current_amount_cents: projet.montantActuel,
+    current_amount_as_of: projet.montantActuel === null ? null : aujourdhuiISO(),
+    monthly_target_cents: projet.versementMensuel,
+    priority: projet.priorite,
+  }, { onConflict: 'id' });
+  if (error) throw new Error(error.message);
+  await recalculerObjectifMensuel(s);
+}
+
+export async function supprimerProjet(id: string): Promise<void> {
+  const s = await sessionEpargne();
+  const { error } = await s.supabase.from('savings_goals')
+    .update({ deleted_at: new Date().toISOString() }).eq('id', id);
+  if (error) throw new Error(error.message);
+  await recalculerObjectifMensuel(s);
+}
+
+/** Ajoute (ou retire, si négatif) une somme à l'épargne constituée d'un projet. */
+export async function mouvementProjet(id: string, delta: number): Promise<void> {
+  const { supabase } = await sessionEpargne();
+  const { data, error } = await supabase.from('savings_goals')
+    .select('current_amount_cents').eq('id', id).single();
+  if (error) throw new Error(error.message);
+  const avant = data.current_amount_cents as number | null;
+  if (avant === null) throw new Error('Indiquez d’abord la somme déjà épargnée, avec « Modifier ».');
+  const apres = Number(avant) + delta;
+  if (apres < 0) throw new Error('Vous ne pouvez pas retirer plus que la somme épargnée.');
+  // Condition sur l'ancienne valeur : un versement saisi au même moment sur un autre appareil n'est pas écrasé.
+  const { data: ecrit, error: e } = await supabase.from('savings_goals')
+    .update({ current_amount_cents: apres, current_amount_as_of: aujourdhuiISO() })
+    .eq('id', id).eq('current_amount_cents', avant).select('id');
+  if (e) throw new Error(e.message);
+  if (!ecrit?.length) throw new Error('Le solde vient de changer ailleurs. Réessayez.');
+  await chargerConfiguration(aujourdhuiISO());
+}
+
+/** Cible du fonds d'urgence : un montant fixe, ou un nombre de mois de dépenses essentielles. */
+export async function enregistrerCibleUrgence(cible: { montant: number } | { mois: number }): Promise<void> {
+  const { supabase, userId } = await sessionEpargne();
+  const { error } = await supabase.from('emergency_fund_settings').upsert({
+    user_id: userId,
+    mode: 'montant' in cible ? 'manuel' : 'depenses_essentielles',
+    manual_target_cents: 'montant' in cible ? cible.montant : null,
+    months_count: 'mois' in cible ? cible.mois : null,
+  }, { onConflict: 'user_id' });
+  if (error) throw new Error(error.message);
 }
 
 /* ------------------------------------------------------------------ */

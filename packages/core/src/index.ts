@@ -3,6 +3,7 @@ export * from './periode.ts';
 export * from './cycle.ts';
 export * from './occurrences.ts';
 export * from './correction.ts';
+export * from './projets.ts';
 export * from './types.ts';
 export * from './budget.ts';
 export * from './epargne.ts';

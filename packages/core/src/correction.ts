@@ -1,4 +1,11 @@
+import type { Cents } from './money.ts';
 import type { Transaction } from './types.ts';
+
+/** « 2 736,75 € » -> 273675. `null` si ce n'est pas un montant positif ou nul. */
+export function lireMontant(saisie: string): Cents | null {
+  const texte = saisie.replace(/[\s€]/g, '').replace(',', '.');
+  return /^\d{1,8}(\.\d{1,2})?$/.test(texte) ? Math.round(Number(texte) * 100) : null;
+}
 
 /**
  * Correction du montant et de la date d'une opération déjà enregistrée.
@@ -18,9 +25,8 @@ export function corrigerOperation(
     return { erreur: 'Opération confirmée par un relevé : dépointez-la avant de la modifier.' };
   }
 
-  const texte = saisie.montant.replace(/[\s€]/g, '').replace(',', '.');
-  if (!/^\d{1,8}(\.\d{1,2})?$/.test(texte)) return { erreur: 'Montant invalide. Exemple : 2736,75' };
-  const montant = Math.round(Number(texte) * 100);
+  const montant = lireMontant(saisie.montant);
+  if (montant === null) return { erreur: 'Montant invalide. Exemple : 2736,75' };
   if (montant <= 0) return { erreur: 'Le montant doit être supérieur à zéro.' };
 
   const jour = new Date(`${saisie.date}T00:00:00Z`);

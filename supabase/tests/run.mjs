@@ -704,6 +704,22 @@ if (fail === 0) {
     if (r.rows.length > 0) throw new Error(JSON.stringify(r.rows));
   });
 
+  console.log('\n=== Projets d’épargne ===');
+  await verifie('un projet libre se crée avec sa cible et son solde', () => db.exec(`
+    insert into public.savings_goals (user_id, name, type, target_cents, current_amount_cents, current_amount_as_of, monthly_target_cents, priority)
+    values ('${UID}', 'Voiture', 'autre', 300000, 0, '2027-01-02', 15000, 3)`));
+  await verifie('un solde sans date est refusé', () => doitEchouer(
+    `insert into public.savings_goals (user_id, name, type, target_cents, current_amount_cents, monthly_target_cents)
+     values ('${UID}', 'X', 'autre', 1000, 0, 0)`, 'savings_goals_amount_needs_date'));
+  await verifie('la cible du fonds d’urgence passe de « mois » à « montant » et inversement', async () => {
+    for (const [mode, montant, mois] of [['manuel', 500000, null], ['depenses_essentielles', null, 3]]) {
+      await db.exec(`insert into public.emergency_fund_settings (user_id, mode, manual_target_cents, months_count)
+        values ('${UID}', '${mode}', ${montant}, ${mois})
+        on conflict (user_id) do update set mode = excluded.mode,
+          manual_target_cents = excluded.manual_target_cents, months_count = excluded.months_count`);
+    }
+  });
+
   console.log('\n=== Cycle budgétaire ===');
   await verifie('budget_cycle vaut NULL par défaut (réglage du moteur)', async () => {
     const r = await db.query(`select budget_cycle from public.users where id = '${UID}'`);
